@@ -11,12 +11,15 @@ picture behind a command is.
 import json
 import math
 
-VERSION = 2            # the older neural_perception.py sends version 1
+VERSION = 3            # 1: the older neural_perception.py, 2: no obstacles
 SEE_PORT = 15001       # container -> host
 MOVE_PORT = 15002      # host -> container
 MAX_AGE = 0.75         # s, same as the motor guard
 MAX_SPEED = 10.0       # cm/s, same as the motor guard
 MAX_YAW = 0.25         # rad/s, same as the motor guard
+
+
+OBSTACLE = ("off", "none", "left", "right", "ahead")   # "off" = nobody is looking
 
 
 def _number(value, low, high):
@@ -53,6 +56,9 @@ def _check_seen(message):
             raise ValueError("bad ball")
         _number(ball["x"], -1, 1)
         _number(ball["radius"], 0, 1)
+    if message["obstacle"]["where"] not in OBSTACLE:
+        raise ValueError("bad obstacle")
+    _number(message["obstacle"]["pixels"], 0, 320 * 240)
 
 
 def _check_move(message):

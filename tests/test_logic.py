@@ -22,11 +22,15 @@ def ball(x=None, radius=0.03, circle=True):
 
 def scenes(frames):
     finder = SceneFinder()
-    return [finder.update(dict(blue=b, green=g), i * 0.2)
+    return [finder.update(dict(blue=b, green=g, obstacle=way()), i * 0.2)
             for i, (b, g) in enumerate(frames)]
 
 
 NO = ball()
+
+
+def way(where="none"):
+    return dict(where=where, pixels=0 if where in ("none", "off") else 500)
 
 
 class Before(unittest.TestCase):
@@ -137,7 +141,8 @@ class PerfectBrain:
     def run(self, stimulus):
         self.calls.append(stimulus)
         side = {("LC10a", "left"): (90, 0), ("LC10a", "right"): (0, 90),
-                ("LC16", "left"): (0, 20), ("LC16", "right"): (20, 0), None: (0, 0)}
+                ("LC16", "left"): (0, 20), ("LC16", "right"): (20, 0),
+                ("LC4", "left"): (90, 0), ("LC4", "right"): (0, 90), None: (0, 0)}
         return side[stimulus] + (1.0,)
 
 
@@ -146,44 +151,114 @@ class Together(unittest.TestCase):
         """20,000 random frames: green never walks, limits always hold."""
         rng, brain = random.Random(3), PerfectBrain()
         pilot = Pilot(brain, rng=rng)
-        seen = dict(blue=NO, green=NO)
+        seen = dict(blue=NO, green=NO, obstacle=way())
         for i in range(20000):
             if rng.random() < 0.3:
                 seen = {c: ball(rng.uniform(-1, 1), rng.uniform(0.01, 0.1), rng.random() < 0.9)
                         if rng.random() < 0.5 else NO for c in ("blue", "green")}
+                seen["obstacle"] = way(rng.choice(("none", "none", "left", "right", "ahead")))
             before = len(brain.calls)
             scene, _, _, _, move = pilot.step(dict(seen, observed=i * 0.2))
             self.assertEqual(len(brain.calls) - before, int(scene in STIMULUS))
             self.assertTrue(0 <= move.x_cms <= 10 and abs(move.yaw_rads) <= 0.25)
             if seen["green"]["found"]:
                 self.assertEqual(move.x_cms, 0)
-            if scene == "green_left":
+            if seen["obstacle"]["where"] != "none":
+                self.assertEqual(move.x_cms, 0)
+            if scene == "green_left" and not pilot.decider.avoiding:
                 self.assertTrue(move.yaw_rads <= 0 or pilot.decider.frames < 2)
             if scene == "blue_close":
                 self.assertEqual(move[:2], (0, 0))
 
 
+class Obstacles(unittest.TestCase):
+    """Whole rules (both layers) with a brain that always answers correctly."""
+
+    def drive(self, frames, speed=2.0, seed=0):
+        """frames = [(where, blue, green)], returns [(scene, x_cms, yaw)]."""
+        pilot = Pilot(PerfectBrain(), speed, random.Random(seed))
+        got = []
+        for i, (where, blue, green) in enumerate(frames):
+            scene, _, _, _, move = pilot.step(
+                dict(blue=blue, green=green, obstacle=way(where), observed=i * 0.2))
+            got.append((scene, move.x_cms, move.yaw_rads))
+        return got
+
+    def test_turns_away_at_once(self):
+        self.assertEqual(self.drive([("left", NO, NO)]), [("obstacle_left", 0, -YAW)])
+        self.assertEqual(self.drive([("right", NO, NO)]), [("obstacle_right", 0, YAW)])
+
+    def test_ahead_random_side_then_kept(self):
+        sides = set()
+        for seed in range(20):
+            got = self.drive([("ahead", NO, NO)] * 5, seed=seed)
+            self.assertEqual(len(set(got)), 1)
+            sides.add(got[0][2])
+        self.assertEqual(sides, {YAW, -YAW})
+
+    def test_goes_where_it_is_free_and_ignores_blue_there(self):
+        blue = ball(-0.5)
+        got = self.drive([("none", blue, NO)] * 3 + [("left", blue, NO)] * 3
+                         + [("none", blue, NO)] * 110)
+        self.assertEqual(got[2], ("blue_left", 2, YAW))
+        self.assertEqual(got[3:6], [("obstacle_left", 0, -YAW)] * 3)
+        self.assertEqual(set(got[6:105]), {("go_past", 2, 0)})      # 40 cm at 2 cm/s
+        self.assertEqual(got[-1], ("blue_left", 2, YAW))
+
+    def test_same_direction_until_past(self):
+        # The other wall of a corner must not send us back.
+        got = self.drive([("left", NO, NO)] * 2 + [("right", NO, NO)] * 2
+                         + [("none", NO, NO)] * 5 + [("right", NO, NO)])
+        self.assertEqual([got[i][1:] for i in (0, 3, 5, 9)],
+                         [(0, -YAW), (0, -YAW), (2, 0), (0, -YAW)])
+        # Long past it, a new obstacle is a new decision.
+        got = self.drive([("left", NO, NO)] + [("none", NO, NO)] * 110 + [("right", NO, NO)])
+        self.assertEqual(got[-1][1:], (0, YAW))
+
+    def test_chair_left_green_right(self):
+        green = ball(0.5)
+        got = self.drive([("left", NO, green)] * 3 + [("none", NO, green)] * 3
+                         + [("none", NO, ball(-0.5))] * 3 + [("none", NO, NO)] * 5)
+        self.assertEqual({g[1:] for g in got[:9]}, {(0, -YAW)})     # one way only
+        self.assertEqual(got[-1], ("go_past", 2, 0))
+
+    def test_green_first_then_obstacle(self):
+        green = ball(0.5)       # already turning left, chair on the left
+        got = self.drive([("none", NO, green)] * 3 + [("left", NO, green)] * 3)
+        self.assertEqual({g[1:] for g in got[2:]}, {(0, YAW)})
+
+    def test_standing_at_blue_wins(self):
+        self.assertEqual(self.drive([("ahead", ball(0, 0.07), NO)]), [("blue_close", 0, 0)])
+
+    def test_gives_up_when_there_is_no_way_out(self):
+        got = self.drive([("left", NO, NO)] * 210)
+        self.assertEqual(got[199][1:], (0, -YAW))
+        self.assertEqual(got[-1][1:], (0, 0))
+
+
 class Messages(unittest.TestCase):
-    good = dict(version=2, session="s", seq=1, observed=1.0, blue=NO, green=NO)
+    good = dict(version=3, session="s", seq=1, observed=1.0, blue=NO, green=NO,
+                obstacle=way())
 
     def test_seen(self):
         self.assertEqual(messages.read_seen(messages.pack(self.good)), self.good)
         for change in (dict(version=1), dict(seq=-1), dict(seq=True), dict(session=""),
-                       dict(blue=ball(2.0)), dict(green={}), dict(observed="now")):
+                       dict(blue=ball(2.0)), dict(green={}), dict(observed="now"),
+                       dict(obstacle=way("up")), dict(obstacle={}), dict(obstacle=None)):
             with self.assertRaises(ValueError):
                 messages.read_seen(messages.pack(dict(self.good, **change)))
-        for data in (b"", b"\xff", b"[]", b'{"version": 2}'):
+        for data in (b"", b"\xff", b"[]", b'{"version": 3}'):
             with self.assertRaises(ValueError):
                 messages.read_seen(data)
 
     def test_move(self):
-        good = dict(version=2, session="s", seq=1, observed=1.0, x_cms=2.0, yaw_rads=0.25)
+        good = dict(version=3, session="s", seq=1, observed=1.0, x_cms=2.0, yaw_rads=0.25)
         self.assertEqual(messages.read_move(messages.pack(good)), good)
         for change in (dict(x_cms=-1), dict(x_cms=10.1), dict(yaw_rads=0.3), dict(x_cms=True)):
             with self.assertRaises(ValueError):
                 messages.read_move(messages.pack(dict(good, **change)))
         with self.assertRaises(ValueError):
-            messages.read_move(b'{"version":2,"session":"s","seq":1,"observed":1.0,'
+            messages.read_move(b'{"version":3,"session":"s","seq":1,"observed":1.0,'
                                b'"x_cms":NaN,"yaw_rads":0}')
 
 

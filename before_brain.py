@@ -1,14 +1,17 @@
 """Layer BEFORE the brain: turn what the camera sees into one "scene".
 
 A scene is one word for the situation ("blue_left", "green_centre", ...). Only
-four scenes need the fly brain, and for those the scene also says which eye
+six scenes need the fly brain, and for those the scene also says which eye
 neurons to stimulate:
 
     blue_left / blue_right     -> LC10a on that side   (fly turns towards it)
     green_left / green_right   -> LC16 on that side    (fly turns away from it)
+    obstacle_left / _right     -> LC4 on that side     (fly's alarm: it is close!)
 
 No robot, camera or brain is needed to run this file; it is plain logic.
 """
+import random
+
 CENTRE_IN = 0.15       # |x| below this: the ball is in the middle
 CENTRE_OUT = 0.20      # once in the middle, it must pass this to count as a side
 CLOSE_IN = 0.063       # blue radius at which we stop (about 28 cm, from trial I09)
@@ -17,12 +20,16 @@ CONFIRM = 2            # frames before a ball is trusted
 UNROUND = 3            # frames after which green counts even if it does not look round
 GRACE = 2              # frames a trusted ball may vanish (glare) before it is gone
 WAIT_AFTER_CLOSE = 2.0  # s to stand still if blue vanishes right in front of us
+GO_CM = 40.0           # how far to walk past an obstacle before looking for blue again.
+                       # The camera cannot see the last 20 cm, so do not turn back early
 
 STIMULUS = {
     "blue_left": ("LC10a", "left"),
     "blue_right": ("LC10a", "right"),
     "green_left": ("LC16", "left"),
     "green_right": ("LC16", "right"),
+    "obstacle_left": ("LC4", "left"),
+    "obstacle_right": ("LC4", "right"),
 }
 
 
@@ -65,7 +72,14 @@ class Ball:
 
 
 class SceneFinder:
-    def __init__(self):
+    """Order of importance: standing at blue, obstacle, green, blue."""
+
+    def __init__(self, speed=2.0, rng=None):
+        self.go_time = GO_CM / speed
+        self.rng = rng or random.Random()
+        self.side = None            # side we chose for an obstacle straight ahead
+        self.avoiding = False
+        self.free_since = None      # when the way became free after an obstacle
         self.blue = Ball()
         # Half a green ball at the edge of the picture never looks round. If we
         # waited for that, we would stand still forever, so accept it after a moment.
@@ -75,6 +89,35 @@ class SceneFinder:
 
     def update(self, seen, now):
         """seen = one camera message, now = when that picture was taken (s)."""
+        scene = self._balls(seen, now)
+        where = seen["obstacle"]["where"]
+        if scene in ("blue_close", "blue_lost"):
+            self.avoiding, self.free_since = False, None
+            return scene                # we have arrived and stand still: safe
+
+        if where not in ("off", "none"):
+            self.avoiding, self.free_since = True, None
+            if where == "ahead":        # as with green: any side, but keep it
+                self.side = self.side or self.rng.choice(("left", "right"))
+            else:
+                self.side = where
+            return "obstacle_" + self.side
+        self.side = None
+
+        if scene.startswith("green_"):
+            self.free_since = None
+            return scene
+        if self.avoiding:
+            # Nothing in front any more: go there. Blue would pull us straight
+            # back to the obstacle, so do not look at it for a moment.
+            if self.free_since is None:
+                self.free_since = now
+            if now - self.free_since < self.go_time:
+                return "go_past"
+            self.avoiding, self.free_since = False, None
+        return scene
+
+    def _balls(self, seen, now):
         self.blue.update(seen["blue"])
         self.green.update(seen["green"])
 

@@ -7,7 +7,8 @@ Normally the motors are FAKE: commands go through the real checks of the motor
 guard, but the guard drives a pretend robot that just remembers the last command.
 
 With --live THE ROBOT MOVES. Only do that after the checklist in README.md, with
-somebody next to the robot. It does not see obstacles.
+somebody next to the robot. It learns the floor colour at the start, so the floor
+in front of it must be clear then. It does not see table edges or stairs.
 """
 import argparse
 import csv
@@ -25,6 +26,8 @@ import messages
 
 LIVE_SECONDS = 10.0    # default length of a live run
 MAX_LIVE_SECONDS = 120.0
+LEARN_SECONDS = 10.0   # give up if the floor is not learned by then
+MAX_PICTURES = 30      # saved per run
 PERIOD = 0.2           # s between pictures (5 per second)
 FIELDS = ["time_s", "seq", "x_cms", "yaw_rads", "why", "command_age_ms", "accepted", "guard"]
 
@@ -91,18 +94,77 @@ class GuardedMotors:
         self.receiver.close()
 
 
-def see(detector, image):
-    results = detector.detect(image)[0]
-    return {colour: dict(found=bool(d.found), circle=bool(d.found and d.is_circle),
+class Album:
+    """Saves the first picture and every new obstacle, to see WHY it turned."""
+
+    def __init__(self, csv_name):
+        self.name = csv_name[:-4] if csv_name.endswith(".csv") else csv_name
+        self.count, self.last = 0, None
+
+    def add(self, floor, small, where):
+        new = self.last is None or (where != "none" and self.last == "none")
+        self.last = where
+        if new and self.count < MAX_PICTURES:
+            import cv2
+            cv2.imwrite("%s_%02d_%s.jpg" % (self.name, self.count, where), floor.explain(small))
+            self.count += 1
+
+
+def see(detector, image, floor=None, album=None):
+    """One camera message: both balls, and what is in our way."""
+    results, small, _ = detector.detect(image)
+    if floor is None:
+        obstacle = dict(where="off", pixels=0)
+    else:
+        balls = [((d.x + 1) * small.shape[1] / 2, (d.y + 1) * small.shape[0] / 2, d.radius_px)
+                 for colour, d in results.items()
+                 if colour in ("blue", "green") and d.found and d.is_circle]
+        obstacle = floor.look(small, balls)
+        if album:
+            album.add(floor, small, obstacle["where"])
+    seen = {colour: dict(found=bool(d.found), circle=bool(d.found and d.is_circle),
                          x=max(-1.0, min(1.0, float(d.x))) if d.found else 0.0,
                          radius=min(1.0, float(d.radius)) if d.found else 0.0)
             for colour, d in results.items() if colour in ("blue", "green")}
+    return dict(seen, obstacle=obstacle)
+
+
+def learn_floor(camera, detector):
+    """Before anything moves: look at the clear floor for a moment."""
+    from floor import LEARN_BOX, Floor
+    floor, limit = Floor(), time.monotonic() + LEARN_SECONDS
+    top, _, left, right = LEARN_BOX
+    print("learning the floor colour: keep the floor in front of the robot clear", flush=True)
+    while not floor.ready:
+        if time.monotonic() > limit:
+            raise RuntimeError("no camera pictures of a clear floor within %g s" % LEARN_SECONDS)
+        packet = camera.take()
+        if packet is None:
+            time.sleep(0.01)
+            continue
+        results, small, _ = detector.detect(packet[0])
+        if any(d.found and (d.y + 1) * small.shape[0] / 2 + d.radius_px > top
+               and left - d.radius_px < (d.x + 1) * small.shape[1] / 2 < right + d.radius_px
+               for d in results.values()):
+            floor.samples = []          # a ball lies on the piece we learn from
+            continue
+        floor.learn(small)
+    print("floor learned (colour %s, threshold %.0f)"
+          % (floor.colour.round().astype(int).tolist(), floor.threshold), flush=True)
+    return floor
 
 
 def loop(camera, motors, args):
     """Returns 0 after a normal run, 2 if the guard had to stop the robot."""
     from ball_vision import BallDetector
     detector = BallDetector()
+    try:
+        floor = learn_floor(camera, detector) if args.obstacles else None
+    except RuntimeError as error:
+        print("NOT STARTED, nothing moved: %s" % error, flush=True)
+        motors.close()
+        return 2
+    album = Album(args.csv)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", args.move_port))
     sock.setblocking(False)
@@ -123,7 +185,7 @@ def loop(camera, motors, args):
                     if packet is not None:
                         next_picture = now + PERIOD
                         image, observed = packet
-                        seen = see(detector, image)
+                        seen = see(detector, image, floor, album)
                         sock.sendto(messages.pack(dict(
                             version=messages.VERSION, session=session, seq=seq,
                             observed=observed, **seen)), brain)
@@ -174,6 +236,8 @@ def arguments(argv=None):
     parser.add_argument("--duration", type=float,
                         help="seconds (default 60, or %g with --live)" % LIVE_SECONDS)
     parser.add_argument("--topic", default="/usb_cam/image_raw")
+    parser.add_argument("--no-obstacles", dest="obstacles", action="store_false",
+                        help="do not look for obstacles, only for balls")
     parser.add_argument("--config", default="hsv_config.json", help="ball colour settings")
     parser.add_argument("--csv", default="robot_" +
                         datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ".csv")
