@@ -106,7 +106,8 @@ class Album:
         self.last = where
         if new and self.count < MAX_PICTURES:
             import cv2
-            cv2.imwrite("%s_%02d_%s.jpg" % (self.name, self.count, where), floor.explain(small))
+            cv2.imwrite("%s_%02d_%s.jpg" % (self.name, self.count, where), floor.explain(small),
+                        [cv2.IMWRITE_JPEG_QUALITY, 95])
             self.count += 1
 
 

@@ -64,7 +64,8 @@ Details that are easy to miss:
 **Obstacles:**
 
 - **What is an obstacle?** Anything that does not have the colour of the floor and
-  stands in our path: 24 cm wide and 35 cm long. The floor colour is learned
+  stands in our path: 24 cm wide and 35 cm long. Flat things (tape, a cable, anything
+  under about 4 cm) are ignored. The floor colour is learned
   at the start of every run, so **the floor in front of the robot must be clear then.**
   Balls do not count.
 - **Which side?** The side with more obstacle. If it is straight ahead: a random side.
@@ -72,12 +73,13 @@ Details that are easy to miss:
 - **Then go there.** When a bigger path (34 x 45 cm) is free, it walks 40 cm straight
   and ignores blue. Otherwise blue would pull it back into the chair, which the
   camera can no longer see: it is blind for the last 20 cm.
+  If blue is out of the picture after that, the robot does not search for it.
 - **One direction only.** From the first obstacle until it has walked past, it keeps
   turning the same way, also if green or a second obstacle appears. Otherwise it
   would swing between a chair and a green ball for ever. While green is visible it
   never walks. After 40 s of turning without a free way it stops.
 - **It cannot see** things of the same colour as the floor, table edges, stairs, or
-  something beside or behind it. Strong shadows and stains can look like obstacles.
+  something beside or behind it. A sudden change of light can look like an obstacle.
 
 The numbers are at the top of `before_brain.py`, `after_brain.py` and `floor.py`.
 
@@ -102,7 +104,8 @@ Wait for `READY`. Terminal 2, in the container, (`docker exec -it puppypi bash`)
 If you have tuned ball colours, add `--config /path/to/hsv_config.json`.
 At the start the robot must look at clear floor, until it prints `floor learned`.
 Then hold a ball or a box in front of the camera and read the decisions. Every new
-obstacle is saved as a picture (`robot_*.jpg`): red = not floor, yellow = our path.
+obstacle is saved as a picture (`robot_*.jpg`): left what the camera saw, right the
+same with red = not floor, yellow = our path.
 `--no-obstacles` switches this off and only looks for balls. Both programs write a
 CSV log (`brain_*.csv`, `robot_*.csv`). `total_ms` in the brain log is the time
 from picture to command; it must stay under 750.

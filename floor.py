@@ -3,7 +3,11 @@
 The idea and the colour comparison are the teammate's FloorModel
 (flydog_integrated_v1.py): learn the colour of the clear floor when the program
 starts; later, everything with another colour is "not floor". It never knows what
-a thing is, so a chair leg, a box and a big stain are all obstacles.
+a thing is, so a chair leg and a box are both just "an obstacle".
+
+It must also STAND on the floor. Tape, a cable or a stain lies flat, so in the
+picture it is a low stripe, while a box rises towards the horizon. The first lab
+pictures (25 December) had false alarms from a strip of tape and a dark line.
 
 New here is WHERE we look. The camera is low and looks straight ahead, so the
 nearer a thing stands on the floor, the lower its foot is in the picture. We only
@@ -41,7 +45,12 @@ SIDE = 0.2             # how much more must be on one side to call it that side
 LEARN_FRAMES = 10
 LEARN_BOX = (190, 225, 112, 208)    # rows, columns: the floor 24 to 36 cm ahead
 MAX_THRESHOLD = 40.0
-FOLLOW_LIGHT = 0.05    # how fast the floor colour follows slow changes of light
+FOLLOW_LIGHT = 0.3     # how fast (per picture) the floor colour follows the light.
+                       # In the lab the camera's own exposure moved the floor
+                       # brightness between 153 and 219 within a minute
+BRIGHTER, DARKER = 0.4, 0.2     # brightness counts less than colour, shadows least
+STANDING = 0.35        # a thing 4 cm high fills 0.35 of the way from its foot to
+                       # the horizon (4 / 11 cm, at any distance); lower = flat
 
 
 def row_of(cm):
@@ -75,7 +84,7 @@ class Floor:
     @staticmethod
     def _difference(pixels, colour):
         delta = pixels - colour
-        delta[..., 0] *= 0.4            # brightness counts less: shadows
+        delta[..., 0] *= np.where(delta[..., 0] > 0, BRIGHTER, DARKER)
         return np.sqrt(np.sum(delta * delta, axis=-1))
 
     @property
@@ -112,6 +121,16 @@ class Floor:
         big[0] = False                  # label 0 is the background
         return big[labels]
 
+    @staticmethod
+    def standing(found, area):
+        """Keep only the columns of `found` where something in `area` stands upright."""
+        run = np.zeros(WIDTH, int)          # not-floor pixels in a row, going down
+        upright = np.zeros(WIDTH, bool)
+        for row in range(HORIZON, BOTTOM):
+            run = np.where(found[row], run + 1, 0)
+            upright |= area[row] & (run >= STANDING * (row - HORIZON + 1))
+        return found & upright
+
     def look(self, small, balls=()):
         """Returns dict(where=..., pixels=...).
 
@@ -120,13 +139,17 @@ class Floor:
         """
         lab = self._lab(small)
         found = self.found = self.not_floor(lab, balls)
-        pixels = int(np.count_nonzero(found & (self.clear if self.blocked else self.near)))
+        path = self.clear if self.blocked else self.near
+        pixels = int(np.count_nonzero(self.standing(found, path) & path))
         self.blocked = pixels >= MIN_PIXELS
+        self._follow_light(lab)
         if not self.blocked:
-            self._follow_light(lab)
             return dict(where="none", pixels=pixels)
         # Compare everything near, also beside the path, to turn to the emptier side.
         rows = slice(int(row_of(CLEAR_CM)), BOTTOM)
+        near = np.zeros((HEIGHT, WIDTH), bool)
+        near[rows] = True
+        found = self.standing(found, near)
         left = np.count_nonzero(found[rows, :WIDTH // 2])
         right = np.count_nonzero(found[rows, WIDTH // 2:])
         balance = (right - left) / max(1, left + right)
@@ -134,15 +157,18 @@ class Floor:
         return dict(where=where, pixels=pixels)
 
     def explain(self, small):
-        """The last picture with everything "not floor" in red and our path in yellow."""
+        """The last picture, and again with "not floor" in red and our path in yellow."""
         image = small.copy()
         image[self.found] = (0, 0, 255)
         outline = cv2.findContours(self.near.astype(np.uint8), cv2.RETR_EXTERNAL,
                                    cv2.CHAIN_APPROX_SIMPLE)[-2]
-        return cv2.drawContours(image, outline, -1, (0, 255, 255), 1)
+        return np.hstack([small, cv2.drawContours(image, outline, -1, (0, 255, 255), 1)])
 
     def _follow_light(self, lab):
-        """The path is free, so what lies there is floor: follow its colour slowly."""
+        """Follow the colour of what still looks like floor right in front of us.
+
+        Only pixels that pass as floor count, so a white cabinet is never learned.
+        """
         top, bottom, left, right = LEARN_BOX
         pixels = lab[top:bottom, left:right].reshape(-1, 3)
         pixels = pixels[self._difference(pixels.copy(), self.colour) <= self.threshold]
