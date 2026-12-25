@@ -3,3 +3,5 @@ __pycache__/
 brain_*.csv
 robot_*.csv
 hsv_config.json
+guard_log.*
+stock_log.*

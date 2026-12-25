@@ -100,21 +100,32 @@ The last one runs everything with the real brain and a pretend robot in a preten
 separate program. The guard's V3 is the teammate's V2 with two changes: walking and
 turning together is allowed, and the timeout is 0.75 s instead of 0.5 s.
 
-Do these in order, and stop if one of them fails:
+`guard.sh` stops the stock motor program and starts the guard, and puts everything
+back afterwards. Only one program may own the motors, so never start either by hand.
 
-1. The fake-motor run above works on the Pi with real balls: every ball position
-   gives the right decision, and `total_ms` stays well under 750.
-2. The whole team agrees with the 0.75 s timeout.
-3. The robot is on a clear, level floor. Somebody stands next to it, ready to use
-   the physical stop. **It does not see obstacles or table edges.**
-4. The stock motor program and guard V2 are stopped. Only one program may own the motors.
-5. Start the guard in the container: `python3 guarded_motor_receiver_v3.py --live`.
-   **The robot moves into its start posture.** Then, in another container terminal:
-   `rosservice call /puppy_control_guarded/go_home`
-6. Start `brain_loop.py` on the host, then a 5-second run with no ball:
-   `python3 robot_loop.py --live --duration 5`. It should walk straight and stop.
-7. Blue on the left. It must turn **left** while walking. If it turns right, stop:
-   the sign of the turn is wrong. Then blue right, green left, green right.
+**Every time:**
+
+1. Use a clear, level floor. Somebody stands next to the robot, ready to use the
+   physical stop. **It does not see obstacles or table edges.** Put the gamepad away.
+2. In the container, in this folder, while somebody **holds the robot with its feet free**:
+
+       bash guard.sh start
+       bash guard.sh home
+
+   The status must say `homed: true`, `armed: false` and `stop_error: null`.
+3. Put the robot on the floor. On the host: `python3 brain_loop.py`, wait for `READY`.
+4. In the container: `python3 robot_loop.py --live --duration 5`
+5. When you are done, hold the robot with its feet free again: `bash guard.sh restore`
+
+**The first time, in this order.** Go on only if the step before was right:
+
+1. No ball, 5 s: it walks straight (about 10 cm) and stops.
+2. Blue on the left: it must turn **left** while walking. If it turns right, stop
+   testing: the sign of the turn is wrong.
+3. Blue on the right, then green left, then green right.
+
+To stop early: Ctrl+C in the `robot_loop.py` terminal, or `bash guard.sh stop`
+in another one. If that does not work at once, use the physical stop.
 
 A live run lasts 10 s unless you give `--duration` (at most 120). Ctrl+C stops the
 robot. At the end it must print `Guard confirmed: robot stopped and disarmed.`
