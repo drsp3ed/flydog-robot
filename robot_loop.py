@@ -3,9 +3,11 @@
 
     python3 robot_loop.py --duration 60
 
-FAKE MOTORS ONLY. Commands go through the real checks of the motor guard, but
-the guard drives a pretend robot that just remembers the last command. This
-file contains no code that can reach the real motors.
+Normally the motors are FAKE: commands go through the real checks of the motor
+guard, but the guard drives a pretend robot that just remembers the last command.
+
+With --live THE ROBOT MOVES. Only do that after the checklist in README.md, with
+somebody next to the robot. It does not see obstacles.
 """
 import argparse
 import csv
@@ -21,6 +23,8 @@ import uuid
 import guarded_motor_receiver_v3 as guard
 import messages
 
+LIVE_SECONDS = 10.0    # default length of a live run
+MAX_LIVE_SECONDS = 120.0
 PERIOD = 0.2           # s between pictures (5 per second)
 FIELDS = ["time_s", "seq", "x_cms", "yaw_rads", "why", "command_age_ms", "accepted", "guard"]
 
@@ -109,7 +113,8 @@ def loop(camera, motors, args):
     with open(args.csv, "x", newline="") as handle:
         log = csv.DictWriter(handle, FIELDS)
         log.writeheader()
-        print("FAKE MOTORS: the robot will not move. Log: " + args.csv, flush=True)
+        print(("LIVE: THE ROBOT WILL MOVE. Log: " if getattr(args, "live", False) else
+               "FAKE MOTORS: the robot will not move. Log: ") + args.csv, flush=True)
         try:
             while time.monotonic() - began < args.duration:
                 now = time.monotonic()
@@ -151,6 +156,9 @@ def loop(camera, motors, args):
                     break
         except KeyboardInterrupt:
             print("stopped")
+        except RuntimeError as error:
+            print("STOPPED BY A PROBLEM: %s" % error, flush=True)
+            code = 2
         finally:
             motors.close()
             sock.close()
@@ -162,22 +170,36 @@ def loop(camera, motors, args):
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--duration", type=float, default=60.0, help="seconds")
+    parser.add_argument("--live", action="store_true", help="REAL MOTORS: the robot moves")
+    parser.add_argument("--duration", type=float,
+                        help="seconds (default 60, or %g with --live)" % LIVE_SECONDS)
     parser.add_argument("--topic", default="/usb_cam/image_raw")
     parser.add_argument("--config", default="hsv_config.json", help="ball colour settings")
     parser.add_argument("--csv", default="robot_" +
                         datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ".csv")
     parser.add_argument("--see-port", type=int, default=messages.SEE_PORT)
     parser.add_argument("--move-port", type=int, default=messages.MOVE_PORT)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.duration is None:
+        args.duration = LIVE_SECONDS if args.live else 60.0
+    if not 0 < args.duration or (args.live and args.duration > MAX_LIVE_SECONDS):
+        parser.error("--duration must be above 0, and at most %g with --live" % MAX_LIVE_SECONDS)
+    return args
 
 
 def main():
     args = arguments()
 
+    # Ctrl+C, kill and a closed terminal all stop the robot properly. After the
+    # first one, ignore the rest, so that a second Ctrl+C cannot interrupt that.
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
     def terminated(*_):
+        for number in signals:
+            signal.signal(number, signal.SIG_IGN)
         raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, terminated)
+    for number in signals:
+        signal.signal(number, terminated)
 
     import cv2
     from ball_vision import load_config
@@ -185,7 +207,16 @@ def main():
     print("ball colours: " + (args.config if load_config(args.config) else "defaults"))
     camera = RosCamera(args.topic)
     try:
-        return loop(camera, GuardedMotors(), args)
+        if args.live:
+            from ros_motors import RealMotors
+            try:
+                motors = RealMotors()
+            except Exception as error:
+                print("NOT STARTED, nothing moved: %s" % error, flush=True)
+                return 2
+        else:
+            motors = GuardedMotors()
+        return loop(camera, motors, args)
     finally:
         camera.close()
 

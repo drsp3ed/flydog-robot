@@ -3,7 +3,8 @@
 Connects the camera to the fly brain, and the fly brain to the motors.
 The brain engine itself lives in its own repo, `LIF-neuron-model-engine`.
 
-**This version drives fake motors only.** Nothing here can move the real robot yet.
+**By default the motors are fake.** Only `robot_loop.py --live` moves the real robot;
+read [Real motors](#real-motors) first. That part has never run on the robot.
 
 ## How one picture becomes one movement
 
@@ -85,14 +86,38 @@ If you see `GUARD STOPPED THE ROBOT: COMMAND_TIMEOUT`, no fresh command came for
 
     python3 tests/test_logic.py         # rules of both layers, no brain needed
     python3 tests/test_ros_camera.py    # camera code with a pretend ROS
+    python3 tests/test_ros_motors.py    # --live code with a pretend ROS, no motors
     python3 guarded_motor_receiver_v3.py --self-test
     python3 tests/simulate.py --engine ~/flydog/LIF-neuron-model-engine
 
 The last one runs everything with the real brain and a pretend robot in a pretend room.
 
-## Before the real motors
+## Real motors
 
-- Someone has to write the part that sends commands to the real guard over ROS.
-- The guard is the teammate's V2 with walk-and-turn allowed and the timeout raised
-  from 0.5 to 0.75 s. `ball_vision.py` is an unchanged copy.
-- Check on the robot that a positive yaw really turns left while walking.
+`robot_loop.py --live` uses `ros_motors.py` to talk to the real guard, which is a
+separate program. The guard's V3 is the teammate's V2 with two changes: walking and
+turning together is allowed, and the timeout is 0.75 s instead of 0.5 s.
+
+Do these in order, and stop if one of them fails:
+
+1. The fake-motor run above works on the Pi with real balls: every ball position
+   gives the right decision, and `total_ms` stays well under 750.
+2. The whole team agrees with the 0.75 s timeout.
+3. The robot is on a clear, level floor. Somebody stands next to it, ready to use
+   the physical stop. **It does not see obstacles or table edges.**
+4. The stock motor program and guard V2 are stopped. Only one program may own the motors.
+5. Start the guard in the container: `python3 guarded_motor_receiver_v3.py --live`.
+   **The robot moves into its start posture.** Then, in another container terminal:
+   `rosservice call /puppy_control_guarded/go_home`
+6. Start `brain_loop.py` on the host, then a 5-second run with no ball:
+   `python3 robot_loop.py --live --duration 5`. It should walk straight and stop.
+7. Blue on the left. It must turn **left** while walking. If it turns right, stop:
+   the sign of the turn is wrong. Then blue right, green left, green right.
+
+A live run lasts 10 s unless you give `--duration` (at most 120). Ctrl+C stops the
+robot. At the end it must print `Guard confirmed: robot stopped and disarmed.`
+If it prints `STOP NOT CONFIRMED`, use the physical stop.
+
+If the SSH connection drops, the program in the container may keep running until
+`--duration` is over. The robot stops within 0.75 s if the camera, `robot_loop.py`
+or `brain_loop.py` stops working. The guard cannot help if it crashes itself.
