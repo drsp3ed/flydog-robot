@@ -195,6 +195,67 @@ class Live(unittest.TestCase):
         self.assertEqual(self.ros.moves, [(2.0, 0.25)] * 5)
         self.assertTrue(motors.disarmed)
 
+    def drive(self, camera_stops=False, slow=0.0):
+        """2.5 s with a pretend brain that always answers; returns (code, printed text)."""
+        import contextlib
+        import io
+        import socket
+
+        import cv2
+        import numpy as np
+        clear = np.full((480, 640, 3), 150, np.uint8)
+        blocked = clear.copy()
+        blocked[:460, 250:390] = 20
+        began, box = time.monotonic(), []
+
+        def take():
+            t = time.monotonic() - began
+            if camera_stops and t > 1:
+                return None
+            box.append(1)
+            return (blocked if len(box) > 12 else clear), time.monotonic()
+        brain = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        brain.bind(("127.0.0.1", 17021))
+        brain.settimeout(1.5)
+
+        def think():
+            try:
+                while True:
+                    seen = messages.read_seen(brain.recv(8192))
+                    brain.sendto(messages.pack(dict(
+                        version=messages.VERSION, session=seen["session"], seq=seen["seq"],
+                        observed=seen["observed"], x_cms=2.0, yaw_rads=0.0, why="t")),
+                        ("127.0.0.1", 17022))
+            except socket.timeout:
+                pass
+        thread = threading.Thread(target=think)
+        thread.start()
+        save, saved, text = cv2.imwrite, [], io.StringIO()
+
+        def slow_save(*args):
+            time.sleep(slow)
+            saved.append(args[0])
+            return save(*args)
+        with tempfile.TemporaryDirectory() as folder, mock.patch("cv2.imwrite", slow_save), \
+                contextlib.redirect_stdout(text):
+            args = robot_loop.arguments(["--live", "--duration", "2.5", "--csv",
+                                         folder + "/r.csv", "--see-port", "17021",
+                                         "--move-port", "17022"])
+            code = robot_loop.loop(NS(take=take), self.motors(), args)
+        thread.join()
+        brain.close()
+        return code, text.getvalue(), saved
+
+    def test_slow_disk_does_not_stop_the_robot(self):
+        code, text, saved = self.drive(slow=1.0)
+        self.assertEqual((code, len(saved)), (0, 2), text)
+
+    def test_guard_stop_is_explained(self):
+        code, text, _ = self.drive(camera_stops=True)
+        self.assertEqual(code, 2)
+        self.assertIn("COMMAND_TIMEOUT", text)
+        self.assertRegex(text, r"pause of this program 0\.[0-2]\d s.*newest picture (0\.[7-9]|1\.)")
+
     def test_live_is_never_the_default(self):
         self.assertFalse(robot_loop.arguments([]).live)
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit):

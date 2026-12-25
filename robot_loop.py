@@ -14,6 +14,7 @@ import argparse
 import csv
 import datetime
 import math
+import queue
 import select
 import signal
 import socket
@@ -27,6 +28,7 @@ import messages
 LIVE_SECONDS = 10.0    # default length of a live run
 MAX_LIVE_SECONDS = 120.0
 LEARN_SECONDS = 10.0   # give up if the floor is not learned by then
+WRITER_SECONDS = 5.0   # how long we wait at the end for the files
 MAX_PICTURES = 30      # saved per run
 PERIOD = 0.2           # s between pictures (5 per second)
 FIELDS = ["time_s", "seq", "x_cms", "yaw_rads", "why", "command_age_ms", "accepted", "guard"]
@@ -94,10 +96,70 @@ class GuardedMotors:
         self.receiver.close()
 
 
+class Writer:
+    """Does everything slow (files, terminal) in a second thread.
+
+    An SD card or an SSH connection can block for a second now and then. If that
+    happens in the main loop, no command reaches the guard and it stops the robot.
+    """
+
+    def __init__(self):
+        self.jobs = queue.Queue()
+        self.thread = threading.Thread(target=self._work, daemon=True)
+        self.thread.start()
+
+    def _work(self):
+        while True:
+            job = self.jobs.get()
+            if job is None:
+                return
+            try:
+                job()
+            except Exception as error:      # a full disk must not stop the robot
+                print("could not save: %s" % error, flush=True)
+
+    def do(self, job, *args, **kwargs):
+        self.jobs.put(lambda: job(*args, **kwargs))
+
+    def say(self, text):
+        self.do(print, text, flush=True)
+
+    def close(self):
+        """Finish what is waiting. Call it only when the robot stands still."""
+        self.jobs.put(None)
+        self.thread.join(WRITER_SECONDS)
+
+
+class Pauses:
+    """Remembers why no command was sent for a while, to explain a guard stop."""
+
+    def __init__(self, now):
+        self.last_pass = self.last_picture = now
+        self.passes, self.gaps = [], []     # (when, how long)
+
+    def loop_pass(self, now):
+        self.passes.append((now, now - self.last_pass))
+        self.last_pass = now
+
+    def picture(self, now, observed):
+        self.gaps.append((now, observed - self.last_picture))
+        self.last_picture = observed
+
+    def explain(self, now, seconds=2.0):
+        def longest(items):
+            return max([length for when, length in items if now - when < seconds] or [0.0])
+        self.loop_pass(now)
+        return ("In the last %g s: longest pause of this program %.2f s, longest time between "
+                "camera pictures %.2f s, newest picture %.2f s old."
+                % (seconds, longest(self.passes[-1000:]), longest(self.gaps[-50:]),
+                   now - self.last_picture))
+
+
 class Album:
     """Saves the first picture and every new obstacle, to see WHY it turned."""
 
-    def __init__(self, csv_name):
+    def __init__(self, csv_name, writer):
+        self.writer = writer
         self.name = csv_name[:-4] if csv_name.endswith(".csv") else csv_name
         self.count, self.last = 0, None
 
@@ -106,8 +168,8 @@ class Album:
         self.last = where
         if new and self.count < MAX_PICTURES:
             import cv2
-            cv2.imwrite("%s_%02d_%s.jpg" % (self.name, self.count, where), floor.explain(small),
-                        [cv2.IMWRITE_JPEG_QUALITY, 95])
+            self.writer.do(cv2.imwrite, "%s_%02d_%s.jpg" % (self.name, self.count, where),
+                           floor.explain(small), [cv2.IMWRITE_JPEG_QUALITY, 95])
             self.count += 1
 
 
@@ -165,13 +227,15 @@ def loop(camera, motors, args):
         print("NOT STARTED, nothing moved: %s" % error, flush=True)
         motors.close()
         return 2
-    album = Album(args.csv)
+    writer = Writer()
+    album = Album(args.csv, writer)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", args.move_port))
     sock.setblocking(False)
     brain = ("127.0.0.1", args.see_port)
     session, seq, last_command, last_why = uuid.uuid4().hex, 0, -1, None
     began = next_picture = time.monotonic()
+    pauses = Pauses(began)
     code = 0
     with open(args.csv, "x", newline="") as handle:
         log = csv.DictWriter(handle, FIELDS)
@@ -181,11 +245,13 @@ def loop(camera, motors, args):
         try:
             while time.monotonic() - began < args.duration:
                 now = time.monotonic()
+                pauses.loop_pass(now)
                 if now >= next_picture:
                     packet = camera.take()
                     if packet is not None:
                         next_picture = now + PERIOD
                         image, observed = packet
+                        pauses.picture(now, observed)
                         seen = see(detector, image, floor, album)
                         sock.sendto(messages.pack(dict(
                             version=messages.VERSION, session=session, seq=seq,
@@ -195,26 +261,26 @@ def loop(camera, motors, args):
                 select.select([sock], [], [], 0.01)
                 move, bad = messages.newest(sock, messages.read_move)
                 if bad:
-                    print("ignored %d unreadable command(s)" % bad, flush=True)
+                    writer.say("ignored %d unreadable command(s)" % bad)
                 if move and move["session"] == session and move["seq"] > last_command:
                     last_command = move["seq"]
                     age = time.monotonic() - move["observed"]
                     ok = motors.command(move["seq"], move["observed"],
                                         move["x_cms"], move["yaw_rads"])
-                    log.writerow(dict(time_s=round(time.monotonic() - began, 3),
-                                      seq=move["seq"], x_cms=move["x_cms"],
-                                      yaw_rads=move["yaw_rads"], why=move.get("why", ""),
-                                      command_age_ms=round(age * 1000, 1),
-                                      accepted=int(ok), guard=motors.receiver.reason))
-                    handle.flush()
+                    writer.do(log.writerow, dict(time_s=round(time.monotonic() - began, 3),
+                                        seq=move["seq"], x_cms=move["x_cms"],
+                                        yaw_rads=move["yaw_rads"], why=move.get("why", ""),
+                                        command_age_ms=round(age * 1000, 1),
+                                        accepted=int(ok), guard=motors.receiver.reason))
+                    writer.do(handle.flush)
                     if move.get("why") != last_why:
                         last_why = move.get("why")
-                        print("%6.1fs  %s  (%.1f cm/s, %+.2f rad/s)" % (
+                        writer.say("%6.1fs  %s  (%.1f cm/s, %+.2f rad/s)" % (
                             time.monotonic() - began, last_why,
-                            move["x_cms"], move["yaw_rads"]), flush=True)
+                            move["x_cms"], move["yaw_rads"]))
                 if motors.tripped:
-                    print("GUARD STOPPED THE ROBOT: %s. Start again to continue."
-                          % motors.receiver.reason, flush=True)
+                    writer.say("GUARD STOPPED THE ROBOT: %s. Start again to continue.\n%s"
+                               % (motors.receiver.reason, pauses.explain(time.monotonic())))
                     code = 2
                     break
         except KeyboardInterrupt:
@@ -225,6 +291,7 @@ def loop(camera, motors, args):
         finally:
             motors.close()
             sock.close()
+            writer.close()
     print("Finished: %d pictures sent, last command answered picture %d"
           % (seq, last_command), flush=True)
     return code
