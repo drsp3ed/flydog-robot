@@ -1,2 +1,98 @@
-# flydog-robot
-FlyDog robot code: camera to brain inputs, brain outputs to motors
+# FlyDog robot code
+
+Connects the camera to the fly brain, and the fly brain to the motors.
+The brain engine itself lives in its own repo, `LIF-neuron-model-engine`.
+
+**This version drives fake motors only.** Nothing here can move the real robot yet.
+
+## How one picture becomes one movement
+
+This happens 5 times per second:
+
+1. **`robot_loop.py`** (robot container) takes a camera picture. `ball_vision.py`
+   finds the blue and the green ball: where they are (x from -1 = left to +1 = right)
+   and how big they look. It sends this to the Pi host.
+2. **`before_brain.py`** (host) turns it into one *scene*, such as `blue_left`.
+   If both balls are visible, blue is dropped here.
+3. **`fly_brain.py`** (host) stimulates the eye neurons for that scene and runs
+   0.1 s of brain time: LC10a for blue, LC16 for green, only on the ball's side.
+4. **`after_brain.py`** (host) counts the spikes of the two DNa02 neurons.
+   More spikes on the left = turn left, more on the right = turn right.
+   It then chooses walking and turning.
+5. **`guarded_motor_receiver_v3.py`** (container) checks the command. It refuses
+   anything too fast, backwards or too old, and stops the robot if no fresh
+   command arrives for 0.75 s.
+
+`brain_loop.py` runs steps 2 to 4 on the host. `messages.py` describes the two
+messages between host and container.
+
+## What the robot does
+
+| It sees | Who decides | Movement |
+|---|---|---|
+| nothing | code | walk straight |
+| blue in the middle | code | walk straight |
+| blue on a side | **brain** | walk and turn towards it |
+| blue very close | code | stop |
+| green on a side | **brain** | turn away on the spot |
+| green in the middle | code | turn to a random side, and keep that side |
+| both balls | as for green alone | as for green alone |
+
+Details that are easy to miss:
+
+- **First frame ignored.** After a scene change the brain still holds a bit of the
+  old scene, so its first answer is not used. Until then: blue walks straight,
+  green stands still.
+- **How sure the brain must be.** Blue: 12 Hz difference in one frame. Green is
+  weaker, so its difference is averaged since the scene changed and must reach 8 Hz.
+- **Flicker.** A ball seen for 2 frames may vanish for 2 frames before we believe it is gone.
+- **Edge of the middle.** The middle starts at |x| < 0.15 and ends at |x| > 0.20,
+  so the scene does not jump back and forth at the border.
+- **Blue vanishes right in front of us:** stand still for 2 s, then walk again.
+- **Green that is not round** (cut off by the picture edge, or not a ball at all):
+  stop at once, and after 3 frames avoid it like a green ball.
+- **Obstacles are not handled.** Use a clear floor.
+
+The numbers are at the top of `before_brain.py` and `after_brain.py`.
+
+## Run it on the Pi (fake motors)
+
+The camera must be running. Copy the files into the container first, on the Pi host:
+
+    docker cp ~/flydog/flydog-robot puppypi:/home/ubuntu/share/tmp/
+
+Terminal 1, on the host, with the Python that runs the engine:
+
+    cd ~/flydog/flydog-robot
+    python3 brain_loop.py
+
+Wait for `READY`. Terminal 2, in the container, (`docker exec -it puppypi bash`):
+
+    source /opt/ros/noetic/setup.bash
+    source /home/ubuntu/puppypi/devel/setup.bash
+    cd /home/ubuntu/share/tmp/flydog-robot
+    python3 robot_loop.py --duration 60
+
+If you have tuned ball colours, add `--config /path/to/hsv_config.json`.
+Hold a ball in front of the camera and read the decisions. Both programs write a
+CSV log (`brain_*.csv`, `robot_*.csv`). `total_ms` in the brain log is the time
+from picture to command; it must stay under 750.
+
+If you see `GUARD STOPPED THE ROBOT: COMMAND_TIMEOUT`, no fresh command came for
+0.75 s. The guard never restarts by itself: start `robot_loop.py` again.
+
+## Tests
+
+    python3 tests/test_logic.py         # rules of both layers, no brain needed
+    python3 tests/test_ros_camera.py    # camera code with a pretend ROS
+    python3 guarded_motor_receiver_v3.py --self-test
+    python3 tests/simulate.py --engine ~/flydog/LIF-neuron-model-engine
+
+The last one runs everything with the real brain and a pretend robot in a pretend room.
+
+## Before the real motors
+
+- Someone has to write the part that sends commands to the real guard over ROS.
+- The guard is the teammate's V2 with walk-and-turn allowed and the timeout raised
+  from 0.5 to 0.75 s. `ball_vision.py` is an unchanged copy.
+- Check on the robot that a positive yaw really turns left while walking.
