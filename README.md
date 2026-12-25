@@ -112,6 +112,7 @@ from picture to command; it must stay under 750.
 
 If you see `GUARD STOPPED THE ROBOT: COMMAND_TIMEOUT`, no fresh command came for
 0.75 s. The guard never restarts by itself: start `robot_loop.py` again.
+The line below it says whether this program was stuck or the camera sent no pictures.
 
 ## Tests
 
