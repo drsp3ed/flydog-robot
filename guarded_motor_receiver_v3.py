@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """FlyDog receiver candidate. Default/self-test/audit modes have NO motor access.
 
-V3 = the reviewed V2 with two changes the team asked for on 24 December 2026:
+V3 = the reviewed V2 with three changes the team asked for on 24 and 25 December 2026:
   1. walking forward and turning at the same time is allowed
   2. the timeout is 0.75 s instead of 0.5 s
+  3. the walking limit is 10 cm/s instead of 4 cm/s
 Every other check is the same as in V2. V2 itself is not modified.
 
   python3 guarded_motor_receiver_v3.py --self-test
@@ -19,7 +20,7 @@ safety device; receiver death, OS failure and blocking SDK calls are not covered
 Live input: /flydog/guarded_velocity, geometry_msgs/TwistStamped, SI units.
 header.frame_id must contain the session returned by the private arm service.
 header.seq and stamp must increase. Source age must remain below 0.75 seconds.
-Forward limit 0.04 m/s; yaw limit 0.25 rad/s, alone or while walking; no reverse.
+Forward limit 0.10 m/s; yaw limit 0.25 rad/s, alone or while walking; no reverse.
 The independent receiver timer uses monotonic time, not ROS simulation time.
 """
 import argparse
@@ -45,7 +46,7 @@ NODE = 'puppy_control_guarded'
 TOPIC = '/flydog/guarded_velocity'
 KNOWN_SOURCE_SHA256 = 'a091d1fd0b1a1e23b668f54837aa11d3bd800028dc3b79c6e782534bb5763966'
 DEFAULT_SOURCE = '/home/ubuntu/puppypi/src/puppy_control/scripts/puppy.py'
-BUILD = 'guarded_receiver_v3_status_1'
+BUILD = 'guarded_receiver_v3_status_2'
 
 
 def dependency_report():
@@ -169,7 +170,7 @@ class Receiver:
                          and 0 <= sequence <= 0xffffffff
                          and all(math.isfinite(v) for v in (observed, x_cms, yaw_rads))
                          and 0 <= now-observed < TIMEOUT
-                         and 0 <= x_cms <= 4 and abs(yaw_rads) <= .25)
+                         and 0 <= x_cms <= 10 and abs(yaw_rads) <= .25)
             except (TypeError, ValueError):
                 valid = False
             if not valid:
@@ -366,7 +367,7 @@ def self_test():
     check('explicit_rearm_uses_new_session', new_session is not None and new_session != session)
     check('fresh_turn', receiver.submit(new_session, 0, 10.75, 0., .25) and actuator.command == (0., .25))
     clock.now = 10.8
-    check('walk_and_turn_together', receiver.submit(new_session, 1, 10.8, 4., -.25) and actuator.command == (4., -.25))
+    check('walk_and_turn_at_the_limits', receiver.submit(new_session, 1, 10.8, 10., -.25) and actuator.command == (10., -.25))
     clock.now = 10.85
     check('explicit_stop_immediate', receiver.submit(new_session, 2, 10.85, 0., 0.) and actuator.command == (0., 0.))
     receiver.close()
@@ -377,9 +378,9 @@ def self_test():
         ('future_observation', (None, 0, 20.01, 4., 0.)),
         ('nan_observation', (None, 0, float('nan'), 4., 0.)),
         ('negative_speed', (None, 0, 20., -1., 0.)),
-        ('speed_limit', (None, 0, 20., 4.1, 0.)),
+        ('speed_limit', (None, 0, 20., 10.1, 0.)),
         ('yaw_limit', (None, 0, 20., 0., .26)),
-        ('mixed_speed_limit', (None, 0, 20., 4.1, .25)),
+        ('mixed_speed_limit', (None, 0, 20., 10.1, .25)),
         ('mixed_yaw_limit', (None, 0, 20., 4., .26)),
         ('mixed_reverse_turn', (None, 0, 20., -1., .25)),
         ('boolean_sequence', (None, True, 20., 4., 0.)),

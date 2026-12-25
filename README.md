@@ -4,8 +4,8 @@ Connects the camera to the fly brain, and the fly brain to the motors.
 The brain engine itself lives in its own repo, `LIF-neuron-model-engine`.
 
 **By default the motors are fake.** Only `robot_loop.py --live` moves the real robot;
-read [Real motors](#real-motors) first. That part has never run on the robot. The fake-motor version ran on the Pi with real
-balls on 25 December 2026.
+read [Real motors](#real-motors) first. The brain has steered the real robot at
+2 cm/s since 25 December 2026; higher speeds are only tested in simulation.
 
 ## How one picture becomes one movement
 
@@ -97,8 +97,9 @@ The last one runs everything with the real brain and a pretend robot in a preten
 ## Real motors
 
 `robot_loop.py --live` uses `ros_motors.py` to talk to the real guard, which is a
-separate program. The guard's V3 is the teammate's V2 with two changes: walking and
-turning together is allowed, and the timeout is 0.75 s instead of 0.5 s.
+separate program. The guard's V3 is the teammate's V2 with three changes: walking and
+turning together is allowed, the timeout is 0.75 s instead of 0.5 s, and the walking
+limit is 10 cm/s instead of 4 cm/s.
 
 `guard.sh` stops the stock motor program and starts the guard, and puts everything
 back afterwards. Only one program may own the motors, so never start either by hand.
@@ -123,6 +124,12 @@ back afterwards. Only one program may own the motors, so never start either by h
 2. Blue on the left: it must turn **left** while walking. If it turns right, stop
    testing: the sign of the turn is wrong.
 3. Blue on the right, then green left, then green right.
+
+**Speed.** The robot walks at 2 cm/s unless you start the brain with another speed,
+for example `python3 brain_loop.py --speed 4`. The limit is 10 cm/s
+(the robot's manual allows 20). Go up in steps
+(4, then 6), because the faster it walks, the further it goes before it stops: at
+10 cm/s it can still walk 7.5 cm if the guard has to stop it after 0.75 s.
 
 To stop early: Ctrl+C in the `robot_loop.py` terminal, or `bash guard.sh stop`
 in another one. If that does not work at once, use the physical stop.

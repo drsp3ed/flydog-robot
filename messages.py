@@ -15,7 +15,7 @@ VERSION = 2            # the older neural_perception.py sends version 1
 SEE_PORT = 15001       # container -> host
 MOVE_PORT = 15002      # host -> container
 MAX_AGE = 0.75         # s, same as the motor guard
-MAX_SPEED = 4.0        # cm/s, same as the motor guard
+MAX_SPEED = 10.0       # cm/s, same as the motor guard
 MAX_YAW = 0.25         # rad/s, same as the motor guard
 
 

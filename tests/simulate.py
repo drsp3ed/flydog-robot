@@ -35,6 +35,7 @@ SCENARIOS = {
     "nothing": ({}, 4, 2),
     "blue_left": ({"blue": (45, 18)}, 11, 4),
     "blue_right": ({"blue": (45, -18)}, 11, 4),
+    "blue_left_fast": ({"blue": (80, 30)}, 11, 10),
     "blue_centre": ({"blue": (45, 0)}, 7, 4),
     "green_left": ({"green": (45, 12)}, 7, 2),
     "green_right": ({"green": (45, -12)}, 7, 2),
@@ -146,7 +147,7 @@ def check(name, room, code, brain_rows, robot_rows):
         expect("facing blue", abs(left / ahead) < 0.35 * HALF_VIEW)
         if name != "blue_centre":
             expect("walked while turning", any(x and yaw for x, yaw in moves))
-            side = 1 if name == "blue_left" else -1
+            side = 1 if name.startswith("blue_left") else -1
             expect("turned to the correct side first",
                    math.copysign(1, [yaw for _, yaw in moves if yaw][0]) == side)
     if "green" in room.balls:
