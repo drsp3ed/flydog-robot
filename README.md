@@ -4,7 +4,8 @@ Connects the camera to the fly brain, and the fly brain to the motors.
 The brain engine itself lives in its own repo, `LIF-neuron-model-engine`.
 
 **By default the motors are fake.** Only `robot_loop.py --live` moves the real robot;
-read [Real motors](#real-motors) first. That part has never run on the robot.
+read [Real motors](#real-motors) first. That part has never run on the robot. The fake-motor version ran on the Pi with real
+balls on 25 December 2026.
 
 ## How one picture becomes one movement
 
@@ -50,6 +51,7 @@ Details that are easy to miss:
 - **Edge of the middle.** The middle starts at |x| < 0.15 and ends at |x| > 0.20,
   so the scene does not jump back and forth at the border.
 - **Blue vanishes right in front of us:** stand still for 2 s, then walk again.
+  One glimpse of it further away does not count; it must be seen twice.
 - **Green that is not round** (cut off by the picture edge, or not a ball at all):
   stop at once, and after 3 frames avoid it like a green ball.
 - **Obstacles are not handled.** Use a clear floor.

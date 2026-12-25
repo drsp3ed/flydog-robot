@@ -96,10 +96,10 @@ class SceneFinder:
             self.last_close = now
             return "blue_close"
 
-        if self.blue.present:
-            self.last_close = None
-            return "blue_" + self.blue.zone
-        if self.last_close is not None and now - self.last_close < WAIT_AFTER_CLOSE:
-            return "blue_lost"          # it was right in front of us a moment ago
+        if (self.blue.count < CONFIRM and self.last_close is not None
+                and now - self.last_close < WAIT_AFTER_CLOSE):
+            # It was right in front of us a moment ago. One glimpse of it further
+            # away is not enough to start walking; wait until it is trusted again.
+            return "blue_lost"
         self.last_close = None
-        return "nothing"
+        return "blue_" + self.blue.zone if self.blue.present else "nothing"
