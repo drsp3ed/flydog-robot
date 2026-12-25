@@ -63,10 +63,43 @@ class Obstacles(unittest.TestCase):
         spot = ((blue.x + 1) * 160, (blue.y + 1) * 120, blue.radius_px)
         self.assertEqual(self.floor.look(small, [spot])["where"], "none")
 
-    def test_follows_slow_light(self):
-        for light in range(0, 60):
+    def flat(self, thickness, colour=(40, 90, 110)):
+        """A stripe across the path, lying on the floor 30 cm ahead."""
+        image = picture()
+        cv2.line(image, (90, 205), (230, 205), colour, thickness)
+        self.floor.blocked = False
+        return self.floor.look(image)
+
+    def test_flat_things_are_ignored(self):
+        """Tape, a cable: the false alarms of the lab run on 25 December."""
+        for thickness in (3, 5, 12):
+            self.assertEqual(self.flat(thickness), dict(where="none", pixels=0))
+            self.assertGreater(np.count_nonzero(self.floor.found), 150)     # it was seen
+
+    def test_low_things_still_count(self):
+        self.assertEqual(self.where([(35, 0, 10, 20, 6)]), "ahead")
+        self.assertEqual(self.where([(33, 0, 4, 20, 1)]), "none")
+
+    def test_shadow(self):
+        image = picture()
+        image[120:, 200:] = image[120:, 200:] - 45
+        self.assertEqual(self.floor.look(image)["where"], "none")
+
+    def test_white_cabinet_is_seen_and_never_learned(self):
+        image = picture()
+        image[:215, :150] = 235
+        for _ in range(50):
+            self.assertEqual(self.floor.look(image)["where"], "left")
+
+    def test_follows_light_while_blocked(self):
+        for light in range(0, 60, 4):
+            self.assertEqual(self.floor.look(picture([leg(28, 7)], light=light))["where"], "left")
+        self.assertEqual(self.floor.look(picture(light=60))["where"], "none")
+
+    def test_follows_light(self):
+        for light in list(range(0, 60, 8)) + list(range(60, -50, -8)):
             self.assertEqual(self.floor.look(picture(light=light))["where"], "none", light)
-        self.assertEqual(self.where([leg(28, 7)], light=59), "left")
+        self.assertEqual(self.where([leg(28, 7)], light=-44), "left")
 
     def test_patterned_floor_is_refused(self):
         floor, noisy = Floor(), np.zeros((240, 320, 3), np.uint8)
