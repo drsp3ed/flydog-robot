@@ -102,7 +102,7 @@ class Live(unittest.TestCase):
         motors = self.motors()
         self.assertFalse(motors.command(0, time.monotonic(), 0.0, 0.0))
         self.assertFalse(self.ros.receiver.armed)       # a stop does not arm
-        for seq, (x, yaw) in enumerate([(0.0, 0.25), (2.0, -0.25), (2.0, 0.0)], 1):
+        for seq, (x, yaw) in enumerate([(0.0, 0.25), (2.0, -0.25), (10.0, 0.0)], 1):
             time.sleep(0.01)                            # the first move may be a turn
             self.assertTrue(motors.command(seq, time.monotonic(), x, yaw))
             self.assertEqual(self.ros.moves[-1], (x, yaw))

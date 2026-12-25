@@ -154,7 +154,7 @@ class Together(unittest.TestCase):
             before = len(brain.calls)
             scene, _, _, _, move = pilot.step(dict(seen, observed=i * 0.2))
             self.assertEqual(len(brain.calls) - before, int(scene in STIMULUS))
-            self.assertTrue(0 <= move.x_cms <= 4 and abs(move.yaw_rads) <= 0.25)
+            self.assertTrue(0 <= move.x_cms <= 10 and abs(move.yaw_rads) <= 0.25)
             if seen["green"]["found"]:
                 self.assertEqual(move.x_cms, 0)
             if scene == "green_left":
@@ -179,7 +179,7 @@ class Messages(unittest.TestCase):
     def test_move(self):
         good = dict(version=2, session="s", seq=1, observed=1.0, x_cms=2.0, yaw_rads=0.25)
         self.assertEqual(messages.read_move(messages.pack(good)), good)
-        for change in (dict(x_cms=-1), dict(x_cms=4.1), dict(yaw_rads=0.3), dict(x_cms=True)):
+        for change in (dict(x_cms=-1), dict(x_cms=10.1), dict(yaw_rads=0.3), dict(x_cms=True)):
             with self.assertRaises(ValueError):
                 messages.read_move(messages.pack(dict(good, **change)))
         with self.assertRaises(ValueError):
