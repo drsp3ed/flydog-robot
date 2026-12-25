@@ -56,6 +56,16 @@ class Before(unittest.TestCase):
         self.assertNotIn("nothing", got[:13])
         self.assertEqual(got[-1], "nothing")
 
+    def test_close_then_flickering_does_not_walk(self):
+        """Seen on the Pi on 25 December: close, gone, one glimpse, gone."""
+        self.assertEqual(scenes([(ball(0, 0.07), NO), (NO, NO), (ball(0.3), NO), (NO, NO)]),
+                         ["blue_close"] + ["blue_lost"] * 3)
+        # Really moved away: go after it at once if it never vanished, or on the
+        # second sighting if it did.
+        self.assertEqual(scenes([(ball(0, 0.07), NO)] * 2 + [(ball(0.3), NO)])[-1], "blue_right")
+        self.assertEqual(scenes([(ball(0, 0.07), NO), (NO, NO)] + [(ball(0.3), NO)] * 2)[-1],
+                         "blue_right")
+
     def test_one_missed_frame_is_forgiven(self):
         self.assertEqual(scenes([(NO, ball(-0.5))] * 2 + [(NO, NO)] + [(NO, ball(-0.5))]),
                          ["green_left"] * 4)
