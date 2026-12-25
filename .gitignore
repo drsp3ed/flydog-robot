@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+brain_*.csv
+robot_*.csv
+hsv_config.json

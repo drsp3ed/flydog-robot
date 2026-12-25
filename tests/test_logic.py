@@ -1,0 +1,181 @@
+"""Fast checks of both layers and the messages. No brain, camera or robot.
+
+    python3 tests/test_logic.py
+"""
+import random
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import messages  # noqa: E402
+from after_brain import SPEED, YAW, Decider  # noqa: E402
+from before_brain import STIMULUS, SceneFinder  # noqa: E402
+from brain_loop import Pilot  # noqa: E402
+
+
+def ball(x=None, radius=0.03, circle=True):
+    if x is None:
+        return dict(found=False, circle=False, x=0.0, radius=0.0)
+    return dict(found=True, circle=circle, x=x, radius=radius)
+
+
+def scenes(frames):
+    finder = SceneFinder()
+    return [finder.update(dict(blue=b, green=g), i * 0.2)
+            for i, (b, g) in enumerate(frames)]
+
+
+NO = ball()
+
+
+class Before(unittest.TestCase):
+    def test_places(self):
+        for x, zone in ((-0.8, "left"), (-0.16, "left"), (-0.1, "centre"),
+                        (0.1, "centre"), (0.16, "right"), (0.8, "right")):
+            self.assertEqual(scenes([(ball(x), NO)]), ["blue_" + zone])
+            self.assertEqual(scenes([(NO, ball(x))]), ["green_" + zone])
+        self.assertEqual(scenes([(NO, NO)]), ["nothing"])
+
+    def test_green_wins_even_over_close_blue(self):
+        self.assertEqual(scenes([(ball(-0.5), ball(0.5))]), ["green_right"])
+        self.assertEqual(scenes([(ball(0, 0.1), ball(0.5))]), ["green_right"])
+
+    def test_no_flicker_at_edge_of_middle(self):
+        self.assertEqual(scenes([(ball(x), NO) for x in (0.14, 0.16, 0.14, 0.19, 0.21)]),
+                         ["blue_centre"] * 4 + ["blue_right"])
+
+    def test_close(self):
+        self.assertEqual(scenes([(ball(0, r), NO) for r in (0.05, 0.063, 0.06, 0.056)]),
+                         ["blue_centre", "blue_close", "blue_close", "blue_centre"])
+        # A very near ball that is cut off (not round) also stops us.
+        self.assertEqual(scenes([(ball(0, 0.2, circle=False), NO)]), ["blue_close"])
+
+    def test_close_then_vanished_waits_two_seconds(self):
+        got = scenes([(ball(0, 0.07), NO)] * 3 + [(NO, NO)] * 14)
+        self.assertNotIn("nothing", got[:13])
+        self.assertEqual(got[-1], "nothing")
+
+    def test_one_missed_frame_is_forgiven(self):
+        self.assertEqual(scenes([(NO, ball(-0.5))] * 2 + [(NO, NO)] + [(NO, ball(-0.5))]),
+                         ["green_left"] * 4)
+        self.assertEqual(scenes([(NO, ball(-0.5))] * 2 + [(NO, NO)] * 3)[-1], "nothing")
+
+    def test_single_flash_is_dropped_at_once(self):
+        self.assertEqual(scenes([(ball(0.5), NO), (NO, NO)]), ["blue_right", "nothing"])
+
+    def test_not_round(self):
+        # Not-round green: stop at once, then avoid it instead of waiting forever.
+        self.assertEqual(scenes([(NO, ball(0.9, circle=False))] * 4),
+                         ["green_unsure"] * 2 + ["green_right"] * 2)
+        self.assertEqual(scenes([(ball(0.5, circle=False), NO)]), ["nothing"])
+        cut = scenes([(NO, ball(0.7))] * 2 + [(NO, ball(0.9, circle=False))])
+        self.assertEqual(cut[-1], "green_right")
+
+
+class After(unittest.TestCase):
+    def run_scene(self, scene, diffs, decider=None):
+        decider = decider or Decider(rng=random.Random(0))
+        return [tuple(decider.decide(scene, d))[:2] for d in diffs]
+
+    def test_blue_walks_while_turning(self):
+        self.assertEqual(self.run_scene("blue_left", [-90, -90, 0]),
+                         [(SPEED, 0), (SPEED, YAW), (SPEED, YAW)])
+        self.assertEqual(self.run_scene("blue_right", [90, 12])[-1], (SPEED, -YAW))
+        self.assertEqual(self.run_scene("blue_right", [90, 11.9])[-1], (SPEED, 0))
+
+    def test_green_turns_on_the_spot_or_waits(self):
+        # first frame ignored; then the average 0, 5, 10 passes 8 Hz
+        self.assertEqual(self.run_scene("green_left", [-200, 0, 10, 20]),
+                         [(0, 0), (0, 0), (0, 0), (0, -YAW)])
+        self.assertEqual(self.run_scene("green_right", [0, -20])[-1], (0, YAW))
+
+    def test_green_centre_random_side_then_held(self):
+        sides = set()
+        for seed in range(20):
+            decider = Decider(rng=random.Random(seed))
+            got = self.run_scene("green_centre", [None] * 10, decider)
+            self.assertEqual(len(set(got)), 1)
+            self.assertEqual(got[0][0], 0)
+            sides.add(got[0][1])
+            # The ball slides to the side: keep turning while the brain decides.
+            side = "green_right" if got[0][1] > 0 else "green_left"
+            self.assertEqual(self.run_scene(side, [0, 0], decider), [got[0]] * 2)
+        self.assertEqual(sides, {YAW, -YAW})
+
+    def test_green_changing_sides_drops_old_turn(self):
+        decider = Decider()
+        self.assertEqual(self.run_scene("green_left", [0, 30], decider)[-1], (0, -YAW))
+        self.assertEqual(self.run_scene("green_right", [30, -30], decider), [(0, 0), (0, YAW)])
+
+    def test_blue_turn_never_leaks_into_green(self):
+        decider = Decider()
+        self.run_scene("blue_left", [-90, -90], decider)
+        self.assertEqual(self.run_scene("green_left", [-90], decider), [(0, 0)])
+
+    def test_skipped_brain_scenes(self):
+        self.assertEqual(self.run_scene("nothing", [None]), [(SPEED, 0)])
+        self.assertEqual(self.run_scene("blue_centre", [None]), [(SPEED, 0)])
+        for scene in ("blue_close", "blue_lost", "green_unsure"):
+            self.assertEqual(self.run_scene(scene, [None]), [(0, 0)])
+
+
+class PerfectBrain:
+    def restart(self):
+        self.calls = []
+
+    def run(self, stimulus):
+        self.calls.append(stimulus)
+        side = {("LC10a", "left"): (90, 0), ("LC10a", "right"): (0, 90),
+                ("LC16", "left"): (0, 20), ("LC16", "right"): (20, 0), None: (0, 0)}
+        return side[stimulus] + (1.0,)
+
+
+class Together(unittest.TestCase):
+    def test_random_scenes_obey_the_rules(self):
+        """20,000 random frames: green never walks, limits always hold."""
+        rng, brain = random.Random(3), PerfectBrain()
+        pilot = Pilot(brain, rng=rng)
+        seen = dict(blue=NO, green=NO)
+        for i in range(20000):
+            if rng.random() < 0.3:
+                seen = {c: ball(rng.uniform(-1, 1), rng.uniform(0.01, 0.1), rng.random() < 0.9)
+                        if rng.random() < 0.5 else NO for c in ("blue", "green")}
+            before = len(brain.calls)
+            scene, _, _, _, move = pilot.step(dict(seen, observed=i * 0.2))
+            self.assertEqual(len(brain.calls) - before, int(scene in STIMULUS))
+            self.assertTrue(0 <= move.x_cms <= 4 and abs(move.yaw_rads) <= 0.25)
+            if seen["green"]["found"]:
+                self.assertEqual(move.x_cms, 0)
+            if scene == "green_left":
+                self.assertTrue(move.yaw_rads <= 0 or pilot.decider.frames < 2)
+            if scene == "blue_close":
+                self.assertEqual(move[:2], (0, 0))
+
+
+class Messages(unittest.TestCase):
+    good = dict(version=2, session="s", seq=1, observed=1.0, blue=NO, green=NO)
+
+    def test_seen(self):
+        self.assertEqual(messages.read_seen(messages.pack(self.good)), self.good)
+        for change in (dict(version=1), dict(seq=-1), dict(seq=True), dict(session=""),
+                       dict(blue=ball(2.0)), dict(green={}), dict(observed="now")):
+            with self.assertRaises(ValueError):
+                messages.read_seen(messages.pack(dict(self.good, **change)))
+        for data in (b"", b"\xff", b"[]", b'{"version": 2}'):
+            with self.assertRaises(ValueError):
+                messages.read_seen(data)
+
+    def test_move(self):
+        good = dict(version=2, session="s", seq=1, observed=1.0, x_cms=2.0, yaw_rads=0.25)
+        self.assertEqual(messages.read_move(messages.pack(good)), good)
+        for change in (dict(x_cms=-1), dict(x_cms=4.1), dict(yaw_rads=0.3), dict(x_cms=True)):
+            with self.assertRaises(ValueError):
+                messages.read_move(messages.pack(dict(good, **change)))
+        with self.assertRaises(ValueError):
+            messages.read_move(b'{"version":2,"session":"s","seq":1,"observed":1.0,'
+                               b'"x_cms":NaN,"yaw_rads":0}')
+
+
+if __name__ == "__main__":
+    unittest.main()
