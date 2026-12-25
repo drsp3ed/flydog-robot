@@ -4,9 +4,10 @@ really moves in a pretend room, so the next picture depends on the last command.
 
     python3 tests/simulate.py --engine ~/flydog/LIF-neuron-model-engine
 
-Needs numpy, opencv and the built engine. Takes about a minute and a half. The room, the
+Needs numpy, opencv and the built engine. Takes about four minutes. The room, the
 ball size and the camera angle are guesses that give the 28 cm stop distance
-measured in trial I09; walking is perfect here, unlike on the real robot.
+measured in trial I09; walking is perfect here, unlike on the real robot. The
+floor has one colour, so this does not prove that the real floor is recognised.
 """
 import argparse
 import csv
@@ -29,8 +30,12 @@ import robot_loop  # noqa: E402
 BALL_CM = 2.5
 HALF_VIEW = 0.695      # tangent of half the camera's viewing angle
 COLOURS = {"blue": (200, 60, 20), "green": (40, 170, 40)}
+CAMERA_CM = 11.0       # height of the camera
+NOSE = 10.0            # cm from the middle of the robot to the camera
+BODY = (11.0, 7.5)     # half the length and half the width of the robot
 
-# name: (balls as {colour: (ahead cm, left cm)}, seconds, walking speed)
+# name: (balls as {colour: (ahead cm, left cm)}, seconds, walking speed, boxes)
+# A box is (ahead cm, left cm, length, width, height). Seen from the camera at the start.
 SCENARIOS = {
     "nothing": ({}, 4, 2),
     "blue_left": ({"blue": (45, 18)}, 11, 4),
@@ -43,15 +48,23 @@ SCENARIOS = {
     "both_same_side": ({"blue": (45, 20), "green": (45, 12)}, 7, 2),
     "both_opposite": ({"blue": (45, -12), "green": (45, 12)}, 17, 2),
     "brain_dies": ({}, 5, 2),
+    "leg_left": ({}, 14, 4, [(45, 5, 3, 3, 45)]),
+    "leg_right": ({}, 14, 4, [(45, -5, 3, 3, 45)]),
+    "box_ahead": ({}, 18, 4, [(55, 0, 20, 20, 15)]),
+    "fast_box": ({}, 9, 10, [(75, 0, 20, 20, 15)]),
+    "corner": ({}, 26, 4, [(60, 0, 4, 120, 50), (0, 45, 120, 4, 50)]),
+    "chair_before_blue": ({"blue": (95, 0)}, 45, 4, [(45, 4, 3, 3, 45)]),
+    "chair_left_green_right": ({"green": (50, -14)}, 24, 4, [(40, 9, 8, 8, 45)]),
 }
 
 
 class Room:
     """Is both the camera and the actuator that the motor guard drives."""
 
-    def __init__(self, balls):
-        self.balls = balls
-        self.x = self.y = self.heading = 0.0       # cm, cm, rad (positive = left)
+    def __init__(self, balls, boxes=()):
+        self.balls, self.boxes = balls, boxes
+        self.x, self.y, self.heading = -NOSE, 0.0, 0.0  # middle; rad, positive = left
+        self.nearest = math.inf                         # cm between body and boxes
         self.speed = self.yaw = 0.0
         self.updated = time.monotonic()
         self.lock = threading.Lock()
@@ -63,6 +76,25 @@ class Room:
         self.heading += self.yaw * dt
         self.x += self.speed * math.cos(self.heading) * dt
         self.y += self.speed * math.sin(self.heading) * dt
+        for box in self.boxes:
+            ahead, left = self._from_robot(*self._outline(box))
+            gap = np.hypot(np.maximum(0, np.abs(ahead) - BODY[0]),
+                           np.maximum(0, np.abs(left) - BODY[1]))
+            self.nearest = min(self.nearest, float(gap.min()))
+
+    @staticmethod
+    def _outline(box):
+        """Points around the foot of a box, 1 cm apart or less."""
+        ahead, left, length, width, _ = box
+        t = np.linspace(-0.5, 0.5, 121)
+        side = np.full_like(t, 0.5)
+        return (ahead + length * np.concatenate([t, t, side, -side]),
+                left + width * np.concatenate([side, -side, t, t]))
+
+    def _from_robot(self, x, y):
+        dx, dy = x - self.x, y - self.y
+        c, s = math.cos(self.heading), math.sin(self.heading)
+        return dx * c + dy * s, -dx * s + dy * c
 
     def move(self, x, yaw):
         with self.lock:
@@ -74,26 +106,47 @@ class Room:
         self.move(0.0, 0.0)
 
     def view(self, colour):
-        """(distance ahead, distance to the left) of a ball, seen by the robot."""
-        dx, dy = self.balls[colour][0] - self.x, self.balls[colour][1] - self.y
-        c, s = math.cos(self.heading), math.sin(self.heading)
-        return dx * c + dy * s, -dx * s + dy * c
+        """(distance ahead, distance to the left) of a ball, seen by the camera."""
+        ahead, left = self._from_robot(*self.balls[colour])
+        return ahead - NOSE, left
+
+    def draw(self):
+        """What the camera sees: wall above the horizon, floor below it."""
+        image = np.full((480, 640, 3), 150, np.uint8)
+        image[:240] = (90, 110, 120)
+        things = [(self.view(c)[0], c) for c in self.balls]
+        for box in self.boxes:
+            ahead, left = self._from_robot(*self._outline(box))
+            things.append((float(ahead.min()) - NOSE, (ahead - NOSE, left, box[4])))
+        for distance, thing in sorted(things, key=lambda t: -t[0]):
+            if isinstance(thing, str):
+                ahead, left = self.view(thing)
+                if ahead > 1:
+                    scale = 320 / (ahead * HALF_VIEW)
+                    cv2.circle(image, (int(320 - left * scale),
+                                       int(240 + (CAMERA_CM - BALL_CM) * scale)),
+                               int(BALL_CM * scale), COLOURS[thing], -1)
+                continue
+            ahead, left, height = thing
+            keep = ahead > 1
+            if not keep.any():
+                continue
+            scale = 320 / (ahead[keep] * HALF_VIEW)
+            x = 320 - left[keep] * scale
+            points = np.concatenate([np.stack([x, 240 + CAMERA_CM * scale], 1),
+                                     np.stack([x, 240 + (CAMERA_CM - height) * scale], 1)])
+            hull = cv2.convexHull(np.clip(points, -5000, 5000).astype(np.int32))
+            cv2.fillConvexPoly(image, hull, (40, 50, 60))
+        return image
 
     def take(self):
         with self.lock:
             self._advance()
-            image = np.full((480, 640, 3), 150, np.uint8)
-            views = [(self.view(c), c) for c in self.balls]
-        for (ahead, left), colour in sorted(views, reverse=True):
-            if ahead > 1:
-                scale = 320 / (ahead * HALF_VIEW)
-                cv2.circle(image, (int(320 - left * scale), 280), int(BALL_CM * scale),
-                           COLOURS[colour], -1)
-        return image, time.monotonic()
+            return self.draw(), time.monotonic()
 
 
 def run(name, engine, python, port, folder):
-    balls, seconds, speed = SCENARIOS[name]
+    balls, seconds, speed, *boxes = SCENARIOS[name]
     brain = subprocess.Popen([python, str(ROOT / "brain_loop.py"), "--engine", engine,
                               "--speed", str(speed), "--csv", str(folder / "brain.csv"),
                               "--see-port", str(port), "--move-port", str(port + 1)],
@@ -104,10 +157,10 @@ def run(name, engine, python, port, folder):
                 break
         else:
             raise RuntimeError("brain_loop.py did not start")
-        room = Room(balls)
+        room = Room(balls, *boxes)
         if name == "brain_dies":
             threading.Timer(2.0, brain.kill).start()
-        args = SimpleNamespace(duration=seconds, csv=str(folder / "robot.csv"),
+        args = SimpleNamespace(duration=seconds, obstacles=True, csv=str(folder / "robot.csv"),
                                see_port=port, move_port=port + 1)
         code = robot_loop.loop(room, robot_loop.GuardedMotors(room), args)
     finally:
@@ -150,6 +203,30 @@ def check(name, room, code, brain_rows, robot_rows):
             side = 1 if name.startswith("blue_left") else -1
             expect("turned to the correct side first",
                    math.copysign(1, [yaw for _, yaw in moves if yaw][0]) == side)
+    if room.boxes:
+        spots = [r for r in brain_rows if r["scene"].startswith("obstacle")]
+        print("   nearest to an obstacle: %.0f cm" % room.nearest)
+        expect("saw the obstacle", spots)
+        expect("never touched it", room.nearest > 2)
+        expect("never walks towards it", all(float(r["x_cms"]) == 0 for r in spots))
+        expect("found a free way", any(r["scene"] == "go_past" for r in brain_rows))
+        first = [float(r["yaw_rads"]) for r in spots if float(r["yaw_rads"])][0]
+        if name == "leg_left":
+            expect("turned right", first < 0)
+        if name == "leg_right":
+            expect("turned left", first > 0)
+        if name == "chair_before_blue":
+            expect("reached blue in the end", brain_rows[-1]["scene"] == "blue_close")
+        if name == "chair_left_green_right":
+            turns = []
+            for r in brain_rows:        # until the way is free for the first time
+                if r["scene"] == "go_past":
+                    break
+                turns.append(float(r["yaw_rads"]))
+            expect("turned one way only", len({t for t in turns if t}) == 1)
+            seen = [r for r in brain_rows if r["scene"].startswith("green")]
+            expect("never walks when it sees green", all(float(r["x_cms"]) == 0 for r in seen))
+        return
     if "green" in room.balls:
         seen = [r for r in brain_rows if r["scene"].startswith("green")]
         expect("never walks when it sees green", all(float(r["x_cms"]) == 0 for r in seen))

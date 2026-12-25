@@ -13,13 +13,17 @@ This happens 5 times per second:
 
 1. **`robot_loop.py`** (robot container) takes a camera picture. `ball_vision.py`
    finds the blue and the green ball: where they are (x from -1 = left to +1 = right)
-   and how big they look. It sends this to the Pi host.
+   and how big they look. `floor.py` checks whether the floor we are about to walk
+   on is free. It sends this to the Pi host.
 2. **`before_brain.py`** (host) turns it into one *scene*, such as `blue_left`.
-   If both balls are visible, blue is dropped here.
+   If both balls are visible, blue is dropped here. An obstacle comes before both.
 3. **`fly_brain.py`** (host) stimulates the eye neurons for that scene and runs
-   0.1 s of brain time: LC10a for blue, LC16 for green, only on the ball's side.
+   0.1 s of brain time: LC10a for blue, LC16 for green, LC4 for an obstacle, only
+   on the side where the thing is.
 4. **`after_brain.py`** (host) counts the spikes of the two DNa02 neurons.
    More spikes on the left = turn left, more on the right = turn right.
+   For an obstacle it listens to the alarm neurons DNp04 instead: the one on the
+   side of the danger fires, and the robot turns to the other side.
    It then chooses walking and turning.
 5. **`guarded_motor_receiver_v3.py`** (container) checks the command. It refuses
    anything too fast, backwards or too old, and stops the robot if no fresh
@@ -39,6 +43,8 @@ messages between host and container.
 | green on a side | **brain** | turn away on the spot |
 | green in the middle | code | turn to a random side, and keep that side |
 | both balls | as for green alone | as for green alone |
+| obstacle in the way | **brain** | turn away on the spot until the way is free, then go there |
+| very close to blue, and an obstacle | code | stop: we have arrived |
 
 Details that are easy to miss:
 
@@ -54,9 +60,26 @@ Details that are easy to miss:
   One glimpse of it further away does not count; it must be seen twice.
 - **Green that is not round** (cut off by the picture edge, or not a ball at all):
   stop at once, and after 3 frames avoid it like a green ball.
-- **Obstacles are not handled.** Use a clear floor.
 
-The numbers are at the top of `before_brain.py` and `after_brain.py`.
+**Obstacles:**
+
+- **What is an obstacle?** Anything that does not have the colour of the floor and
+  stands in our path: 24 cm wide and 35 cm long. The floor colour is learned
+  at the start of every run, so **the floor in front of the robot must be clear then.**
+  Balls do not count.
+- **Which side?** The side with more obstacle. If it is straight ahead: a random side.
+  LC4 is stimulated on that side.
+- **Then go there.** When a bigger path (34 x 45 cm) is free, it walks 40 cm straight
+  and ignores blue. Otherwise blue would pull it back into the chair, which the
+  camera can no longer see: it is blind for the last 20 cm.
+- **One direction only.** From the first obstacle until it has walked past, it keeps
+  turning the same way, also if green or a second obstacle appears. Otherwise it
+  would swing between a chair and a green ball for ever. While green is visible it
+  never walks. After 40 s of turning without a free way it stops.
+- **It cannot see** things of the same colour as the floor, table edges, stairs, or
+  something beside or behind it. Strong shadows and stains can look like obstacles.
+
+The numbers are at the top of `before_brain.py`, `after_brain.py` and `floor.py`.
 
 ## Run it on the Pi (fake motors)
 
@@ -77,7 +100,10 @@ Wait for `READY`. Terminal 2, in the container, (`docker exec -it puppypi bash`)
     python3 robot_loop.py --duration 60
 
 If you have tuned ball colours, add `--config /path/to/hsv_config.json`.
-Hold a ball in front of the camera and read the decisions. Both programs write a
+At the start the robot must look at clear floor, until it prints `floor learned`.
+Then hold a ball or a box in front of the camera and read the decisions. Every new
+obstacle is saved as a picture (`robot_*.jpg`): red = not floor, yellow = our path.
+`--no-obstacles` switches this off and only looks for balls. Both programs write a
 CSV log (`brain_*.csv`, `robot_*.csv`). `total_ms` in the brain log is the time
 from picture to command; it must stay under 750.
 
@@ -87,6 +113,7 @@ If you see `GUARD STOPPED THE ROBOT: COMMAND_TIMEOUT`, no fresh command came for
 ## Tests
 
     python3 tests/test_logic.py         # rules of both layers, no brain needed
+    python3 tests/test_floor.py         # finds obstacles in drawn pictures
     python3 tests/test_ros_camera.py    # camera code with a pretend ROS
     python3 tests/test_ros_motors.py    # --live code with a pretend ROS, no motors
     python3 guarded_motor_receiver_v3.py --self-test
@@ -107,7 +134,7 @@ back afterwards. Only one program may own the motors, so never start either by h
 **Every time:**
 
 1. Use a clear, level floor. Somebody stands next to the robot, ready to use the
-   physical stop. **It does not see obstacles or table edges.** Put the gamepad away.
+   physical stop. **It does not see table edges, and it can miss obstacles.** Put the gamepad away.
 2. In the container, in this folder, while somebody **holds the robot with its feet free**:
 
        bash guard.sh start
@@ -124,6 +151,8 @@ back afterwards. Only one program may own the motors, so never start either by h
 2. Blue on the left: it must turn **left** while walking. If it turns right, stop
    testing: the sign of the turn is wrong.
 3. Blue on the right, then green left, then green right.
+4. No ball, a box 60 cm ahead and a bit to the left, `--duration 30`: it must stop
+   about 30 cm before the box, turn **right**, and walk past it. Then a box on the right.
 
 **Speed.** The robot walks at 2 cm/s unless you start the brain with another speed,
 for example `python3 brain_loop.py --speed 4`. The limit is 10 cm/s

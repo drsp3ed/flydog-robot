@@ -18,7 +18,8 @@ import messages
 from after_brain import SPEED, Decider
 from before_brain import STIMULUS, SceneFinder
 
-FIELDS = ["time_s", "seq", "blue_x", "blue_radius", "green_x", "green_radius", "scene",
+FIELDS = ["time_s", "seq", "blue_x", "blue_radius", "green_x", "green_radius",
+          "obstacle", "obstacle_pixels", "scene",
           "left_hz", "right_hz", "x_cms", "yaw_rads", "why",
           "picture_age_ms", "brain_ms", "total_ms", "sent"]
 
@@ -31,7 +32,7 @@ class Pilot:
         self.restart()
 
     def restart(self):
-        self.finder = SceneFinder()
+        self.finder = SceneFinder(self.speed, self.rng)
         self.decider = Decider(self.speed, rng=self.rng)
         self.brain.restart()
 
@@ -92,6 +93,8 @@ def loop(pilot, args, clock=time.monotonic):
                 pilot.settle(scene)
 
                 row = dict(time_s=round(clock() - began, 3), seq=seen["seq"], scene=scene,
+                           obstacle=seen["obstacle"]["where"],
+                           obstacle_pixels=seen["obstacle"]["pixels"],
                            left_hz=left, right_hz=right, x_cms=move.x_cms,
                            yaw_rads=move.yaw_rads, why=move.why,
                            picture_age_ms=round(age * 1000, 1),
@@ -105,7 +108,8 @@ def loop(pilot, args, clock=time.monotonic):
                 handle.flush()
                 line = "%-13s -> %s" % (scene, move.why)
                 if line != last_line:
-                    spikes = "" if left is None else "  DNa02 L/R %.0f/%.0f Hz" % (left, right)
+                    pair = "DNp04" if scene.startswith("obstacle_") else "DNa02"
+                    spikes = "" if left is None else "  %s L/R %.0f/%.0f Hz" % (pair, left, right)
                     print("%6.1fs  %s%s" % (row["time_s"], line, spikes), flush=True)
                     last_line = line
         except KeyboardInterrupt:

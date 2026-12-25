@@ -179,7 +179,7 @@ class Live(unittest.TestCase):
             for _ in range(5):                  # answers five times, then "crashes"
                 seen = messages.read_seen(brain.recv(8192))
                 brain.sendto(messages.pack(dict(
-                    version=2, session=seen["session"], seq=seen["seq"],
+                    version=messages.VERSION, session=seen["session"], seq=seen["seq"],
                     observed=seen["observed"], x_cms=2.0, yaw_rads=0.25, why="t")),
                     ("127.0.0.1", 17012))
         thread = threading.Thread(target=think)
