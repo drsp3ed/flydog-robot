@@ -38,6 +38,7 @@ BODY = (11.0, 7.5)     # half the length and half the width of the robot
 # A box is (ahead cm, left cm, length, width, height). Seen from the camera at the start.
 SCENARIOS = {
     "nothing": ({}, 4, 2),
+    "wander": ({}, 20, 6),                  # with --wander
     "blue_left": ({"blue": (45, 18)}, 11, 4),
     "blue_right": ({"blue": (45, -18)}, 11, 4),
     "blue_left_fast": ({"blue": (80, 30)}, 11, 10),
@@ -149,7 +150,8 @@ def run(name, engine, python, port, folder):
     balls, seconds, speed, *boxes = SCENARIOS[name]
     brain = subprocess.Popen([python, str(ROOT / "brain_loop.py"), "--engine", engine,
                               "--speed", str(speed), "--csv", str(folder / "brain.csv"),
-                              "--see-port", str(port), "--move-port", str(port + 1)],
+                              "--see-port", str(port), "--move-port", str(port + 1)]
+                             + (["--wander"] if name == "wander" else []),
                              stdout=subprocess.PIPE, text=True)
     try:
         for line in brain.stdout:
@@ -193,6 +195,11 @@ def check(name, room, code, brain_rows, robot_rows):
     expect("guard never tripped", code == 0)
     if name == "nothing":
         expect("only walks straight", set(moves) == {(2.0, 0.0)})
+    if name == "wander":
+        expect("never stops walking", {x for x, _ in moves} == {6.0})
+        expect("changes direction", any(yaw for _, yaw in moves))
+        expect("the logs say so", all(r["why"].startswith("wander")
+                                      for r in brain_rows + robot_rows if r["why"]))
     if name.startswith("blue"):
         ahead, left = room.view("blue")
         expect("stopped near blue (%.0f cm)" % math.hypot(ahead, left),

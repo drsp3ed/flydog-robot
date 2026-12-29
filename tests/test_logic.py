@@ -2,6 +2,7 @@
 
     python3 tests/test_logic.py
 """
+import math
 import random
 import sys
 import unittest
@@ -260,6 +261,61 @@ class Messages(unittest.TestCase):
         with self.assertRaises(ValueError):
             messages.read_move(b'{"version":3,"session":"s","seq":1,"observed":1.0,'
                                b'"x_cms":NaN,"yaw_rads":0}')
+
+
+class Wander(unittest.TestCase):
+    class Brain:
+        def restart(self):
+            pass
+
+        def run(self, stimulus):
+            return 0.0, 200.0, 1.0      # always "right"
+
+    def walk(self, frames, wander, seed=1):
+        pilot = Pilot(self.Brain(), 6.0, random.Random(seed), wander=wander)
+        return [pilot.step(dict(blue=b, green=NO, obstacle=way(w), observed=100 + i * 0.2))[4]
+                for i, (b, w) in enumerate(frames)]
+
+    def test_off_by_default(self):
+        self.assertFalse(Pilot(self.Brain()).wander)
+        self.assertEqual({tuple(m) for m in self.walk([(NO, "none")] * 300, False)},
+                         {(6.0, 0.0, "walk straight")})
+
+    def test_turns_now_and_then(self):
+        both = set()
+        for seed in range(20):
+            moves = self.walk([(NO, "none")] * 300, True, seed)     # one minute
+            runs = []
+            for move in moves:
+                self.assertEqual(move.x_cms, 6.0)                   # never stops
+                self.assertTrue(move.why.startswith("wander"))
+                if runs and runs[-1][0] == move:
+                    runs[-1][1] += 1
+                else:
+                    runs.append([move, 1])
+            for move, frames in runs[:-1]:
+                if move.yaw_rads == 0:
+                    self.assertTrue(3.0 <= frames * 0.2 <= 6.3)
+                else:
+                    both.add(move.yaw_rads)
+                    done = math.degrees(YAW * frames * 0.2)
+                    asked = float(move.why.split()[-2])
+                    self.assertLessEqual(asked, 30)
+                    self.assertTrue(-0.6 <= done - asked <= 3.5, (done, asked))
+            self.assertGreaterEqual(len(runs), 10)
+        self.assertEqual(both, {YAW, -YAW})
+
+    def test_ball_and_obstacle_interrupt_at_once(self):
+        empty = self.walk([(NO, "none")] * 60, True)
+        turning = next(i for i, m in enumerate(empty) if m.yaw_rads)
+        before = [(NO, "none")] * (turning + 1)
+        for thing in ((ball(0.0), "none"), (ball(0.5), "none"), (NO, "right")):
+            frames = before + [thing] * 5
+            with_it, without = self.walk(frames, True), self.walk(frames, False)
+            self.assertTrue(with_it[turning].yaw_rads)
+            self.assertEqual(with_it[turning + 1:], without[turning + 1:])
+        after = self.walk(before + [(ball(0.0), "none")] * 5 + [(NO, "none")] * 20, True)
+        self.assertEqual(after[-1].why, "wander, straight")         # starts afresh
 
 
 if __name__ == "__main__":

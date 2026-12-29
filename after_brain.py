@@ -9,6 +9,7 @@ is close, so there we turn to the OTHER side.
 
 No robot, camera or brain is needed to run this file; it is plain logic.
 """
+import math
 import random
 from collections import namedtuple
 
@@ -19,9 +20,48 @@ MAX_TURN_FRAMES = 200  # 40 s of turning without finding a free way: give up
 SPEED = 2.0            # cm/s
 YAW = 0.25             # rad/s, positive = left
 
+WANDER_DEG = 30.0      # --wander: biggest change of direction, to either side
+WANDER_WAIT = (3.0, 6.0)   # --wander: seconds of straight walking in between
+
 LEFT, RIGHT = 1, -1
 
 Move = namedtuple("Move", "x_cms yaw_rads why")
+
+
+class Wanderer:
+    """Optional (--wander): what to do while there is nothing to see.
+
+    Walk straight for a few seconds, then change direction by a random angle
+    while walking on, and so on. The brain has no part in this. The angle is what
+    we ask for (turning speed x time); the real one depends on the legs and floor.
+    """
+
+    def __init__(self, speed=SPEED, yaw=YAW, rng=None):
+        self.speed, self.yaw = speed, yaw
+        self.rng = rng or random.Random()
+        self.reset()
+
+    def reset(self):
+        """Something came into view: forget the plan, start again afterwards."""
+        self.until = None       # when the current part ends
+        self.angle = 0.0        # degrees, positive = left, 0 = walking straight
+
+    def decide(self, now):
+        """now = when the picture was taken (s)."""
+        if self.until is None:
+            self.until = now + self.rng.uniform(*WANDER_WAIT)
+        elif now >= self.until:
+            if self.angle:
+                self.angle = 0.0
+                self.until = now + self.rng.uniform(*WANDER_WAIT)
+            else:
+                self.angle = self.rng.uniform(-WANDER_DEG, WANDER_DEG)
+                self.until = now + math.radians(abs(self.angle)) / self.yaw
+        if not self.angle:
+            return Move(self.speed, 0.0, "wander, straight")
+        side = LEFT if self.angle > 0 else RIGHT
+        return Move(self.speed, side * self.yaw, "wander, turn %s %.0f degrees"
+                    % ("left" if side == LEFT else "right", abs(self.angle)))
 
 
 class Decider:

@@ -15,7 +15,7 @@ import socket
 import time
 
 import messages
-from after_brain import SPEED, Decider
+from after_brain import SPEED, Decider, Wanderer
 from before_brain import STIMULUS, SceneFinder
 
 FIELDS = ["time_s", "seq", "blue_x", "blue_radius", "green_x", "green_radius",
@@ -27,13 +27,15 @@ FIELDS = ["time_s", "seq", "blue_x", "blue_radius", "green_x", "green_radius",
 class Pilot:
     """One camera message in, one movement out. All decisions are in here."""
 
-    def __init__(self, brain, speed=SPEED, rng=None):
+    def __init__(self, brain, speed=SPEED, rng=None, wander=False):
         self.brain, self.speed, self.rng = brain, speed, rng
+        self.wander = wander
         self.restart()
 
     def restart(self):
         self.finder = SceneFinder(self.speed, self.rng)
         self.decider = Decider(self.speed, rng=self.rng)
+        self.wanderer = Wanderer(self.speed, rng=self.rng) if self.wander else None
         self.brain.restart()
 
     def step(self, seen):
@@ -43,7 +45,13 @@ class Pilot:
         if scene in STIMULUS:
             left, right, brain_ms = self.brain.run(STIMULUS[scene])
             diff = right - left
-        return scene, left, right, brain_ms, self.decider.decide(scene, diff)
+        move = self.decider.decide(scene, diff)
+        if self.wanderer:
+            if scene == "nothing":
+                move = self.wanderer.decide(seen["observed"])
+            else:
+                self.wanderer.reset()
+        return scene, left, right, brain_ms, move
 
     def settle(self, scene):
         """In scenes without the brain, let it calm down AFTER we have answered."""
@@ -124,6 +132,8 @@ def main():
     parser.add_argument("--engine", default="~/flydog/LIF-neuron-model-engine",
                         help="folder of the engine repo")
     parser.add_argument("--speed", type=float, default=SPEED, help="walking speed, cm/s")
+    parser.add_argument("--wander", action="store_true",
+                        help="with nothing in view, change direction now and then")
     parser.add_argument("--csv", default="brain_" +
                         datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ".csv")
     parser.add_argument("--see-port", type=int, default=messages.SEE_PORT)
@@ -138,7 +148,7 @@ def main():
 
     from fly_brain import FlyBrain
     print("loading the brain...", flush=True)
-    loop(Pilot(FlyBrain(args.engine), args.speed), args)
+    loop(Pilot(FlyBrain(args.engine), args.speed, wander=args.wander), args)
 
 
 if __name__ == "__main__":
