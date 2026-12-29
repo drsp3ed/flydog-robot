@@ -108,7 +108,8 @@ obstacle is saved as a picture (`robot_*.jpg`): left what the camera saw, right 
 same with red = not floor, yellow = our path.
 `--no-obstacles` switches this off and only looks for balls. Both programs write a
 CSV log (`brain_*.csv`, `robot_*.csv`). `total_ms` in the brain log is the time
-from picture to command; it must stay under 750.
+from picture to command; it must stay under 750. If the file given with `--csv`
+already exists, the program asks first (y/n) before it overwrites it.
 
 If you see `GUARD STOPPED THE ROBOT: COMMAND_TIMEOUT`, no fresh command came for
 0.75 s. The guard never restarts by itself: start `robot_loop.py` again.

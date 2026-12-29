@@ -4,7 +4,9 @@
 """
 import math
 import random
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,6 +15,7 @@ import messages  # noqa: E402
 from after_brain import SPEED, YAW, Decider  # noqa: E402
 from before_brain import STIMULUS, SceneFinder  # noqa: E402
 from brain_loop import Pilot  # noqa: E402
+from log_file import may_write  # noqa: E402
 
 
 def ball(x=None, radius=0.03, circle=True):
@@ -316,6 +319,33 @@ class Wander(unittest.TestCase):
             self.assertEqual(with_it[turning + 1:], without[turning + 1:])
         after = self.walk(before + [(ball(0.0), "none")] * 5 + [(NO, "none")] * 20, True)
         self.assertEqual(after[-1].why, "wander, straight")         # starts afresh
+
+
+class Overwrite(unittest.TestCase):
+    def test_question(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "T01_1.csv"
+            self.assertTrue(may_write(str(path), ask=None))         # new: no question
+            path.write_text("good run")
+            for answers, result in ((["y"], True), (["", "what", "Yes "], True), (["n"], False)):
+                left = list(answers)
+                self.assertEqual(may_write(str(path), ask=lambda _: left.pop(0)), result)
+                self.assertEqual(left, [])
+
+    def test_no_keeps_the_file_and_stops_both_programs(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "T01_1.csv"
+            path.write_text("good run")
+            for program in ("brain_loop.py", "robot_loop.py"):
+                for typed in ("n\n", ""):
+                    done = subprocess.run([sys.executable, str(root / program), "--csv", str(path)],
+                                          input=typed, stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
+                    self.assertEqual((done.returncode, done.stderr), (1, ""))
+                    self.assertIn("NOT STARTED", done.stdout)
+                    self.assertNotIn("loading the brain", done.stdout)
+                    self.assertEqual(path.read_text(), "good run")
 
 
 if __name__ == "__main__":
