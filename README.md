@@ -175,7 +175,7 @@ for example `python3 brain_loop.py --speed 4`. The limit is 10 cm/s
 To stop early: Ctrl+C in the `robot_loop.py` terminal, or `bash guard.sh stop`
 in another one. If that does not work at once, use the physical stop.
 
-A live run lasts 10 s unless you give `--duration` (at most 120). Ctrl+C stops the
+A live run lasts 10 s unless you give `--duration` (at most 120); Ctrl+C stops the
 robot. At the end it must print `Guard confirmed: robot stopped and disarmed.`
 If it prints `STOP NOT CONFIRMED`, use the physical stop.
 
