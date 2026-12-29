@@ -1,4 +1,4 @@
-# FlyDog robot code
+# FlyDog robot code 2.0
 
 Connects the camera to the fly brain, and the fly brain to the motors.
 The brain engine itself lives in its own repo, `LIF-neuron-model-engine`.
