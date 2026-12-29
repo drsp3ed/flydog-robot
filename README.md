@@ -36,7 +36,7 @@ messages between host and container.
 
 | It sees | Who decides | Movement |
 |---|---|---|
-| nothing | code | walk straight |
+| nothing | code | walk straight (with `--wander`: see below) |
 | blue in the middle | code | walk straight |
 | blue on a side | **brain** | walk and turn towards it |
 | blue very close | code | stop |
@@ -157,6 +157,13 @@ back afterwards. Only one program may own the motors, so never start either by h
 3. Blue on the right, then green left, then green right.
 4. No ball, a box 60 cm ahead and a bit to the left, `--duration 30`: it must stop
    about 30 cm before the box, turn **right**, and walk past it. Then a box on the right.
+
+**Wandering.** With `python3 brain_loop.py --wander` the robot does not walk
+straight for ever when it sees nothing: every 3 to 6 seconds it changes direction by
+a random angle of up to 30 degrees to either side, while walking on. A ball or an
+obstacle ends that at once. In the CSV logs the `why` column then says
+`wander, straight` or, for example, `wander, turn left 17 degrees`. The angle is what
+was asked for; the real one is not measured. This is plain code, not the brain.
 
 **Speed.** The robot walks at 2 cm/s unless you start the brain with another speed,
 for example `python3 brain_loop.py --speed 4`. The limit is 10 cm/s
