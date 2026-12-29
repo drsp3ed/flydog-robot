@@ -8,7 +8,7 @@ guard, but the guard drives a pretend robot that just remembers the last command
 
 With --live THE ROBOT MOVES. Only do that after the checklist in README.md, with
 somebody next to the robot. It learns the floor colour at the start, so the floor
-in front of it must be clear then. It does not see table edges or stairs.
+in front of it must be clear then. It does not see table edges or stairs or table legs.
 """
 import argparse
 import csv
