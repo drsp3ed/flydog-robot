@@ -17,6 +17,7 @@ import time
 import messages
 from after_brain import SPEED, Decider, Wanderer
 from before_brain import STIMULUS, SceneFinder
+from log_file import may_write
 
 FIELDS = ["time_s", "seq", "blue_x", "blue_radius", "green_x", "green_radius",
           "obstacle", "obstacle_pixels", "scene",
@@ -66,7 +67,7 @@ def loop(pilot, args, clock=time.monotonic):
     robot = ("127.0.0.1", args.move_port)
     session, last_seq, last_line = None, -1, None
     began = clock()
-    with open(args.csv, "x", newline="") as handle:
+    with open(args.csv, "w", newline="") as handle:
         log = csv.DictWriter(handle, FIELDS)
         log.writeheader()
         print("READY: waiting for the camera. Log: " + args.csv, flush=True)
@@ -141,6 +142,8 @@ def main():
     args = parser.parse_args()
     if not 0 < args.speed <= messages.MAX_SPEED:
         parser.error("speed must be above 0 and at most %g cm/s" % messages.MAX_SPEED)
+    if not may_write(args.csv):
+        return 1
 
     def terminated(*_):
         raise KeyboardInterrupt
@@ -152,4 +155,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

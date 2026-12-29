@@ -24,6 +24,7 @@ import uuid
 
 import guarded_motor_receiver_v3 as guard
 import messages
+from log_file import may_write
 
 LIVE_SECONDS = 10.0    # default length of a live run
 MAX_LIVE_SECONDS = 120.0
@@ -237,7 +238,7 @@ def loop(camera, motors, args):
     began = next_picture = time.monotonic()
     pauses = Pauses(began)
     code = 0
-    with open(args.csv, "x", newline="") as handle:
+    with open(args.csv, "w", newline="") as handle:
         log = csv.DictWriter(handle, FIELDS)
         log.writeheader()
         print(("LIVE: THE ROBOT WILL MOVE. Log: " if getattr(args, "live", False) else
@@ -321,6 +322,8 @@ def arguments(argv=None):
 
 def main():
     args = arguments()
+    if not may_write(args.csv):     # before the camera and the guard are touched
+        return 1
 
     # Ctrl+C, kill and a closed terminal all stop the robot properly. After the
     # first one, ignore the rest, so that a second Ctrl+C cannot interrupt that.
